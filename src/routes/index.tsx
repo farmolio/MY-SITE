@@ -1,0 +1,954 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { Header } from "../shared/ui/header";
+import { useEffect, useMemo, useState } from "react";
+import {
+  BookOpen,
+  Calendar,
+  Check,
+  Clock,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import {
+  createOrUpdateCalendarEvent,
+  deleteCalendarEventById,
+  fetchHomeworkCollection,
+  getStrapiAuthHeaders,
+  getTodayIso,
+  toIsoDate,
+  toggleCalendarEventCompleted,
+} from "../shared/lib/calendarSync";
+
+export const Route = createFileRoute("/")({
+  component: IndexPage,
+});
+
+interface TaskItem {
+  id: string | number;
+  documentId?: string;
+  calendarId?: string;
+  title: string;
+  day: number;
+  month: number;
+  year: number;
+  time: string;
+  completed: boolean;
+  category: "daily" | "event";
+}
+
+interface DailyTaskItem {
+  id: string | number;
+  documentId?: string;
+  calendarId?: string;
+  title: string;
+  day: number;
+  month: number;
+  year: number;
+  completed: boolean;
+}
+
+interface HomeworkItem {
+  id: string | number;
+  documentId?: string;
+  calendarId?: string;
+  subject: string;
+  task: string;
+  date: string;
+  completed: boolean;
+}
+
+const API_URL = "http://localhost:1337";
+const STORAGE_TASKS_KEY = "personal_hub_tasks_v2";
+const STORAGE_DAILY_KEY = "personal_hub_daily_tasks_v1";
+const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v2";
+const STORAGE_STREAK_KEY = "personal_hub_clean_food_start_v1";
+const STORAGE_RELAPSES_KEY = "personal_hub_relapses_v1";
+
+function parseIsoParts(
+  iso: string,
+  fallback: { year: number; month: number; day: number },
+) {
+  const parts = iso.split("-").map(Number);
+  if (parts.length === 3 && !parts.some(Number.isNaN)) {
+    return { year: parts[0], month: parts[1], day: parts[2] };
+  }
+  return fallback;
+}
+
+function formatTaskDate(day: number, month: number, year: number): string {
+  if (!day || !month || !year) return "";
+  return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
+}
+
+function IndexPage() {
+  const todayIso = useMemo(() => getTodayIso(), []);
+  const today = useMemo(() => {
+    const [y, m, d] = todayIso.split("-").map(Number);
+    return { year: y, month: m, day: d };
+  }, [todayIso]);
+
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskCategory, setTaskCategory] = useState<"daily" | "event">("daily");
+  const [taskDateIso, setTaskDateIso] = useState(() => getTodayIso());
+  const [taskTime, setTaskTime] = useState("12:00");
+  const [isAddingTask, setIsAddingTask] = useState(false);
+
+  const [dailyTasks, setDailyTasks] = useState<DailyTaskItem[]>([]);
+  const [dailyTitle, setDailyTitle] = useState("");
+  const [isAddingDaily, setIsAddingDaily] = useState(false);
+
+  const [homeworks, setHomeworks] = useState<HomeworkItem[]>([]);
+  const [hwEndpoint, setHwEndpoint] = useState<
+    "school-homeworks" | "school-grades"
+  >("school-grades");
+
+  const [searchQuery] = useState("");
+  const [statusNote, setStatusNote] = useState(
+    "Проверка подключения к Strapi...",
+  );
+
+  const [streakStart, setStreakStart] = useState(
+    () => localStorage.getItem(STORAGE_STREAK_KEY) || new Date().toISOString(),
+  );
+  const [relapseReason, setRelapseReason] = useState("");
+  const [relapses, setRelapses] = useState<
+    Array<{ date: string; reason: string }>
+  >(() => {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_RELAPSES_KEY) || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  const cleanDays = useMemo(() => {
+    const startMs = new Date(streakStart).getTime();
+    return Math.max(1, Math.floor((Date.now() - startMs) / 86400000) + 1);
+  }, [streakStart]);
+
+  const saveLocalTasks = (items: TaskItem[]) =>
+    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(items));
+  const saveLocalDaily = (items: DailyTaskItem[]) =>
+    localStorage.setItem(STORAGE_DAILY_KEY, JSON.stringify(items));
+  const saveLocalHw = (items: HomeworkItem[]) =>
+    localStorage.setItem(STORAGE_HOMEWORK_KEY, JSON.stringify(items));
+
+  const rolloverDaily = (items: DailyTaskItem[]): DailyTaskItem[] => {
+    const result = [...items];
+    const templates = new Map<string, DailyTaskItem>();
+    for (const item of result) {
+      const iso = toIsoDate(item.day, item.month, item.year);
+      if (iso < todayIso && !templates.has(item.title)) {
+        templates.set(item.title, item);
+      }
+    }
+    for (const tpl of templates.values()) {
+      const hasToday = result.some(
+        (i) =>
+          i.title === tpl.title &&
+          i.day === today.day &&
+          i.month === today.month &&
+          i.year === today.year,
+      );
+      if (!hasToday) {
+        result.unshift({
+          id: `daily-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          title: tpl.title,
+          day: today.day,
+          month: today.month,
+          year: today.year,
+          completed: false,
+        });
+      }
+    }
+    return result;
+  };
+
+  useEffect(() => {
+    const load = async () => {
+      let localTasks: TaskItem[] = [];
+      let localDaily: DailyTaskItem[] = [];
+      let localHw: HomeworkItem[] = [];
+
+      try {
+        localTasks = JSON.parse(localStorage.getItem(STORAGE_TASKS_KEY) || "[]");
+      } catch {}
+      try {
+        localDaily = JSON.parse(localStorage.getItem(STORAGE_DAILY_KEY) || "[]");
+      } catch {}
+      try {
+        localHw = JSON.parse(localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]");
+      } catch {}
+
+      if (localTasks.length) setTasks(localTasks);
+      if (localHw.length) setHomeworks(localHw);
+
+      const rolled = rolloverDaily(localDaily);
+      if (rolled.length) {
+        setDailyTasks(rolled);
+        saveLocalDaily(rolled);
+      }
+
+      try {
+        const headers = getStrapiAuthHeaders(false);
+        const [hwResult, tasksRes, dailyRes] = await Promise.all([
+          fetchHomeworkCollection(),
+          fetch(`${API_URL}/api/tasks`, { headers }),
+          fetch(`${API_URL}/api/daily-tasks`, { headers }),
+        ]);
+
+        setHwEndpoint(hwResult.endpoint);
+        let ok = false;
+
+        if (hwResult.res?.ok) {
+          const json = await hwResult.res.json();
+          if (Array.isArray(json?.data)) {
+            const mapped = json.data.map((item: any) => {
+              const a = item.attributes ?? item;
+              const match = localHw.find(
+                (h) =>
+                  (item.documentId && h.documentId === item.documentId) ||
+                  h.id === item.id,
+              );
+              return {
+                id: item.id,
+                documentId: item.documentId,
+                calendarId: match?.calendarId,
+                subject: a.subject ?? "Предмет",
+                task: a.Task ?? a.task ?? "Задание",
+                date: a.date ?? "",
+                completed: Boolean(a.completed ?? match?.completed),
+              };
+            });
+            setHomeworks(mapped);
+            saveLocalHw(mapped);
+            ok = true;
+          }
+        }
+
+        if (tasksRes.ok) {
+          const json = await tasksRes.json();
+          if (Array.isArray(json?.data)) {
+            const mapped = json.data.map((item: any) => {
+              const a = item.attributes ?? item;
+              const match = localTasks.find(
+                (t) =>
+                  (item.documentId && t.documentId === item.documentId) ||
+                  t.id === item.id,
+              );
+              return {
+                id: item.id,
+                documentId: item.documentId,
+                calendarId: match?.calendarId,
+                title: a.title ?? a.Title ?? a.name ?? "Без названия",
+                day: Number(a.day ?? match?.day ?? today.day),
+                month: Number(a.month ?? match?.month ?? today.month),
+                year: Number(a.year ?? match?.year ?? today.year),
+                time: a.time || match?.time || "12:00",
+                completed: Boolean(a.completed),
+                category: a.category === "event" ? "event" : "daily",
+              };
+            });
+            if (mapped.length || !localTasks.length) {
+              setTasks(mapped);
+              saveLocalTasks(mapped);
+            }
+            ok = true;
+          }
+        }
+
+        if (dailyRes.ok) {
+          const json = await dailyRes.json();
+          if (Array.isArray(json?.data)) {
+            const mapped = json.data.map((item: any) => {
+              const a = item.attributes ?? item;
+              const match = rolled.find(
+                (d) =>
+                  (item.documentId && d.documentId === item.documentId) ||
+                  d.id === item.id,
+              );
+              return {
+                id: item.id,
+                documentId: item.documentId,
+                calendarId: match?.calendarId,
+                title: a.title ?? a.Title ?? "Без названия",
+                day: Number(a.day ?? match?.day ?? today.day),
+                month: Number(a.month ?? match?.month ?? today.month),
+                year: Number(a.year ?? match?.year ?? today.year),
+                completed: Boolean(a.completed),
+              };
+            });
+            const final = rolloverDaily(mapped.length ? mapped : rolled);
+            setDailyTasks(final);
+            saveLocalDaily(final);
+            ok = true;
+          }
+        }
+
+        setStatusNote(ok ? "Strapi подключён" : "Сохранение в браузере");
+      } catch {
+        setStatusNote("Strapi недоступен — сохранение в браузере");
+      }
+    };
+    load();
+  }, []);
+
+  const handleAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = taskTitle.trim();
+    if (!trimmed || isAddingTask) return;
+    setIsAddingTask(true);
+
+    const parsed = parseIsoParts(taskDateIso, today);
+    const eventIso = toIsoDate(parsed.day, parsed.month, parsed.year);
+    const chosenTime = taskTime || "12:00";
+
+    const calendarId = await createOrUpdateCalendarEvent({
+      title: trimmed,
+      date: eventIso,
+      time: chosenTime,
+      category: "Личное",
+      completed: false,
+    });
+
+    const temp: TaskItem = {
+      id: `task-local-${Date.now()}`,
+      calendarId,
+      title: trimmed,
+      day: parsed.day,
+      month: parsed.month,
+      year: parsed.year,
+      time: chosenTime,
+      completed: false,
+      category: taskCategory,
+    };
+    const next = [temp, ...tasks];
+    setTasks(next);
+    saveLocalTasks(next);
+    setTaskTitle("");
+
+    try {
+      const res = await fetch(`${API_URL}/api/tasks`, {
+        method: "POST",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({
+          data: {
+            title: temp.title,
+            day: temp.day,
+            month: temp.month,
+            year: temp.year,
+            time: temp.time,
+            completed: false,
+            category: temp.category,
+          },
+        }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        if (created?.data) {
+          const updated = next.map((i) =>
+            i.id === temp.id
+              ? { ...i, id: created.data.id, documentId: created.data.documentId }
+              : i,
+          );
+          setTasks(updated);
+          saveLocalTasks(updated);
+        }
+      }
+    } catch {}
+    finally {
+      setIsAddingTask(false);
+    }
+  };
+
+  const handleToggleTask = async (task: TaskItem) => {
+    const nextCompleted = !task.completed;
+    const next = tasks.map((i) =>
+      i.id === task.id ? { ...i, completed: nextCompleted } : i,
+    );
+    setTasks(next);
+    saveLocalTasks(next);
+    await toggleCalendarEventCompleted(task.calendarId, nextCompleted);
+
+    const id = task.documentId ?? task.id;
+    if (String(id).startsWith("task-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/tasks/${id}`, {
+        method: "PUT",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({ data: { completed: nextCompleted } }),
+      });
+    } catch {}
+  };
+
+  const handleDeleteTask = async (task: TaskItem) => {
+    const next = tasks.filter((i) => i.id !== task.id);
+    setTasks(next);
+    saveLocalTasks(next);
+    await deleteCalendarEventById(task.calendarId);
+
+    const id = task.documentId ?? task.id;
+    if (String(id).startsWith("task-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/tasks/${id}`, {
+        method: "DELETE",
+        headers: getStrapiAuthHeaders(false),
+      });
+    } catch {}
+  };
+
+  const handleAddDaily = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = dailyTitle.trim();
+    if (!trimmed || isAddingDaily) return;
+    setIsAddingDaily(true);
+
+    const calendarId = await createOrUpdateCalendarEvent({
+      title: trimmed,
+      date: todayIso,
+      time: "12:00",
+      category: "Ежедневно",
+      completed: false,
+    });
+
+    const temp: DailyTaskItem = {
+      id: `daily-local-${Date.now()}`,
+      calendarId,
+      title: trimmed,
+      day: today.day,
+      month: today.month,
+      year: today.year,
+      completed: false,
+    };
+    const next = [temp, ...dailyTasks];
+    setDailyTasks(next);
+    saveLocalDaily(next);
+    setDailyTitle("");
+
+    try {
+      const res = await fetch(`${API_URL}/api/daily-tasks`, {
+        method: "POST",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({
+          data: {
+            title: temp.title,
+            day: temp.day,
+            month: temp.month,
+            year: temp.year,
+            completed: false,
+          },
+        }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        if (created?.data) {
+          const updated = next.map((i) =>
+            i.id === temp.id
+              ? { ...i, id: created.data.id, documentId: created.data.documentId }
+              : i,
+          );
+          setDailyTasks(updated);
+          saveLocalDaily(updated);
+        }
+      }
+    } catch {}
+    finally {
+      setIsAddingDaily(false);
+    }
+  };
+
+  const handleToggleDaily = async (item: DailyTaskItem) => {
+    const nextCompleted = !item.completed;
+    const next = dailyTasks.map((i) =>
+      i.id === item.id ? { ...i, completed: nextCompleted } : i,
+    );
+    setDailyTasks(next);
+    saveLocalDaily(next);
+    await toggleCalendarEventCompleted(item.calendarId, nextCompleted);
+
+    const id = item.documentId ?? item.id;
+    if (String(id).startsWith("daily-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/daily-tasks/${id}`, {
+        method: "PUT",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({ data: { completed: nextCompleted } }),
+      });
+    } catch {}
+  };
+
+  const handleDeleteDaily = async (item: DailyTaskItem) => {
+    const next = dailyTasks.filter((i) => i.id !== item.id);
+    setDailyTasks(next);
+    saveLocalDaily(next);
+    await deleteCalendarEventById(item.calendarId);
+
+    const id = item.documentId ?? item.id;
+    if (String(id).startsWith("daily-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/daily-tasks/${id}`, {
+        method: "DELETE",
+        headers: getStrapiAuthHeaders(false),
+      });
+    } catch {}
+  };
+
+  const handleToggleHw = async (hw: HomeworkItem) => {
+    const nextCompleted = !hw.completed;
+    const next = homeworks.map((i) =>
+      i.id === hw.id ? { ...i, completed: nextCompleted } : i,
+    );
+    setHomeworks(next);
+    saveLocalHw(next);
+    await toggleCalendarEventCompleted(hw.calendarId, nextCompleted);
+
+    const id = hw.documentId ?? hw.id;
+    if (String(id).startsWith("hw-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
+        method: "PUT",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({ data: { completed: nextCompleted } }),
+      });
+    } catch {}
+  };
+
+  const handleDeleteHw = async (hw: HomeworkItem) => {
+    const next = homeworks.filter((i) => i.id !== hw.id);
+    setHomeworks(next);
+    saveLocalHw(next);
+    await deleteCalendarEventById(hw.calendarId);
+
+    const id = hw.documentId ?? hw.id;
+    if (String(id).startsWith("hw-local-") || String(id).startsWith("local-"))
+      return;
+    try {
+      await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
+        method: "DELETE",
+        headers: getStrapiAuthHeaders(false),
+      });
+    } catch {}
+  };
+
+  const handleRelapseReset = () => {
+    const nowIso = new Date().toISOString();
+    const entry = {
+      date: new Date().toLocaleDateString("ru-RU"),
+      reason: relapseReason.trim() || "Срыв на вредную еду",
+    };
+    const nextRelapses = [entry, ...relapses].slice(0, 5);
+    setRelapses(nextRelapses);
+    setStreakStart(nowIso);
+    setRelapseReason("");
+    localStorage.setItem(STORAGE_STREAK_KEY, nowIso);
+    localStorage.setItem(STORAGE_RELAPSES_KEY, JSON.stringify(nextRelapses));
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredHw = useMemo(() => {
+    const unique = homeworks.filter(
+      (item, idx, arr) =>
+        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
+    );
+    if (!q) return unique;
+    return unique.filter(
+      (hw) =>
+        hw.subject.toLowerCase().includes(q) ||
+        hw.task.toLowerCase().includes(q) ||
+        hw.date.toLowerCase().includes(q),
+    );
+  }, [homeworks, q]);
+
+  const filteredTasks = useMemo(() => {
+    const unique = tasks.filter(
+      (item, idx, arr) =>
+        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
+    );
+    if (!q) return unique;
+    return unique.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        formatTaskDate(t.day, t.month, t.year).includes(q) ||
+        (t.time || "").toLowerCase().includes(q),
+    );
+  }, [tasks, q]);
+
+  const todayDaily = useMemo(
+    () =>
+      dailyTasks.filter(
+        (i) =>
+          i.day === today.day &&
+          i.month === today.month &&
+          i.year === today.year,
+      ),
+    [dailyTasks, today],
+  );
+
+  const categoryLabel = { daily: "Задача", event: "Событие" };
+
+  return (
+    <>
+      <style>{`
+        @keyframes popCheck {
+          0% { transform: scale(0.4); opacity: 0; }
+          70% { transform: scale(1.2); opacity: 1; }
+          100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-check-pop { animation: popCheck 0.25s ease-out forwards; }
+      `}</style>
+
+      <div className="min-h-screen bg-black text-white pb-24 relative font-sans select-none overflow-x-hidden">
+        <div
+          className="fixed inset-0 pointer-events-none opacity-20"
+          style={{
+            backgroundImage: `repeating-linear-gradient(45deg, #dc2626 0, #dc2626 2px, transparent 0, transparent 12px)`,
+          }}
+        />
+        <div className="fixed -top-24 -left-24 w-96 h-96 bg-red-600/30 rounded-full blur-3xl pointer-events-none" />
+
+        <Header />
+
+        <div className="relative z-10 max-w-2xl mx-auto px-2.5 sm:px-4 pt-4 sm:pt-10 space-y-3 sm:space-y-6">
+          <div className="text-center space-y-0.5">
+            <h1 className="text-lg sm:text-4xl font-black tracking-tight text-red-500">
+              Главная страница
+            </h1>
+            <p className="text-[10px] sm:text-xs text-zinc-400">{statusNote}</p>
+          </div>
+
+          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
+                  Чистый режим
+                </p>
+                <p className="text-lg sm:text-3xl font-black text-emerald-400 mt-0.5">
+                  День {cleanDays}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRelapseReset}
+                className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
+              >
+                <RotateCcw className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
+                Сбросить
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={relapseReason}
+              onChange={(e) => setRelapseReason(e.target.value)}
+              placeholder="Причина срыва (если сбрасываешь счётчик)..."
+              className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black/80 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+            />
+
+            {relapses.length > 0 && (
+              <div className="space-y-0.5 text-[10px] sm:text-xs text-zinc-400">
+                {relapses.map((item, idx) => (
+                  <div key={`${item.date}-${idx}`} className="truncate">
+                    {item.date}: {item.reason}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2.5 border-t border-zinc-800/90 space-y-2 sm:space-y-3">
+              <p className="text-[11px] sm:text-sm font-bold text-emerald-400">
+                Ежедневные задачи
+              </p>
+
+              <form onSubmit={handleAddDaily} className="flex gap-1.5 sm:gap-2">
+                <input
+                  type="text"
+                  value={dailyTitle}
+                  onChange={(e) => setDailyTitle(e.target.value)}
+                  placeholder="Новая ежедневная задача..."
+                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={isAddingDaily}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg sm:rounded-xl bg-emerald-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-black hover:bg-emerald-500 active:scale-95 transition shrink-0"
+                >
+                  <Plus className="w-3 h-3 sm:w-4 sm:h-4" />
+                  <span>Создать</span>
+                </button>
+              </form>
+
+              {todayDaily.length === 0 ? (
+                <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
+                  Ежедневных задач пока нет.
+                </p>
+              ) : (
+                <div className="space-y-1.5 sm:space-y-2">
+                  {todayDaily.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 px-2.5 sm:px-3.5 py-1.5 sm:py-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDaily(item)}
+                        className="flex items-center gap-2 sm:gap-3 text-left flex-1 min-w-0"
+                      >
+                        <span
+                          className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 transition ${
+                            item.completed
+                              ? "bg-emerald-500 border-emerald-400 text-black"
+                              : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
+                          }`}
+                        >
+                          {item.completed && (
+                            <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                          )}
+                        </span>
+                        <span
+                          className={`text-[11px] sm:text-sm break-words ${
+                            item.completed
+                              ? "line-through text-emerald-400/80"
+                              : "text-white"
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteDaily(item)}
+                        aria-label="Удалить ежедневную задачу"
+                        className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg hover:bg-zinc-900 shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
+            <form onSubmit={handleAddTask} className="space-y-1.5 sm:space-y-2">
+              <div className="flex gap-1.5 sm:gap-2">
+                <input
+                  type="text"
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  placeholder="Добавить задачу или событие..."
+                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                />
+                <button
+                  type="submit"
+                  disabled={isAddingTask}
+                  aria-label="Добавить задачу или событие"
+                  className="inline-flex items-center justify-center rounded-lg sm:rounded-xl bg-red-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-white hover:bg-red-500 active:scale-95 transition shrink-0 shadow-md shadow-red-600/30"
+                >
+                  <Plus className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
+                <select
+                  value={taskCategory}
+                  onChange={(e) =>
+                    setTaskCategory(e.target.value as "daily" | "event")
+                  }
+                  aria-label="Тип записи"
+                  className="col-span-2 sm:col-span-1 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500"
+                >
+                  <option value="daily">Задача</option>
+                  <option value="event">Событие</option>
+                </select>
+
+                <input
+                  type="date"
+                  value={taskDateIso}
+                  onChange={(e) => setTaskDateIso(e.target.value)}
+                  aria-label="Дата"
+                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 [color-scheme:dark]"
+                />
+
+                <input
+                  type="time"
+                  value={taskTime}
+                  onChange={(e) => setTaskTime(e.target.value)}
+                  aria-label="Время"
+                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 [color-scheme:dark]"
+                />
+              </div>
+            </form>
+
+            {filteredTasks.length === 0 ? (
+              <p className="text-[11px] sm:text-sm text-zinc-500 py-2 text-center">
+                Задач пока нет.
+              </p>
+            ) : (
+              <div className="space-y-1.5 sm:space-y-2">
+                {filteredTasks.map((task) => {
+                  const formattedDate = formatTaskDate(
+                    task.day,
+                    task.month,
+                    task.year,
+                  );
+                  return (
+                    <div
+                      key={task.id}
+                      className="rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2"
+                    >
+                      <div className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTask(task)}
+                          className="flex items-start sm:items-center gap-2 sm:gap-2.5 text-left flex-1 min-w-0"
+                        >
+                          <span
+                            className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
+                              task.completed
+                                ? "bg-emerald-500 border-emerald-400 text-black"
+                                : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
+                            }`}
+                          >
+                            {task.completed && (
+                              <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                            )}
+                          </span>
+                          <span
+                            className={`text-[11px] sm:text-sm break-words ${
+                              task.completed
+                                ? "line-through text-emerald-400/80"
+                                : "text-white"
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTask(task)}
+                          aria-label="Удалить"
+                          className="sm:hidden text-zinc-500 hover:text-red-400 transition p-0.5 rounded-lg hover:bg-zinc-900 shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-1 pl-6 sm:pl-0 flex-wrap">
+                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                          {formattedDate && (
+                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
+                              <Calendar className="w-2 h-2 sm:w-3 sm:h-3 text-zinc-400" />
+                              {formattedDate}
+                            </span>
+                          )}
+                          {task.time && (
+                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-red-400 border border-zinc-800 shrink-0 font-mono">
+                              <Clock className="w-2 h-2 sm:w-3 sm:h-3 text-red-500" />
+                              {task.time}
+                            </span>
+                          )}
+                          <span className="text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 shrink-0">
+                            {categoryLabel[task.category]}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTask(task)}
+                          aria-label="Удалить"
+                          className="hidden sm:inline-flex text-zinc-500 hover:text-red-400 transition p-1.5 rounded-lg hover:bg-zinc-900 shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2 sm:space-y-3 shadow-xl backdrop-blur-md">
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-bold text-red-400">
+              <BookOpen className="w-3 h-3 sm:w-4 sm:h-4" />
+              <span>Домашнее задание</span>
+            </div>
+
+            {filteredHw.length === 0 ? (
+              <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
+                Домашних заданий пока нет.
+              </p>
+            ) : (
+              <div className="space-y-1.5 sm:space-y-2">
+                {filteredHw.map((hw) => (
+                  <div
+                    key={hw.id}
+                    className="flex items-start sm:items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleHw(hw)}
+                      className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1 text-left"
+                    >
+                      <span
+                        className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
+                          hw.completed
+                            ? "bg-emerald-500 border-emerald-400 text-black"
+                            : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
+                        }`}
+                      >
+                        {hw.completed && (
+                          <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[10px] sm:text-xs font-semibold text-red-400">
+                          {hw.subject}
+                        </p>
+                        <p
+                          className={`text-[11px] sm:text-sm break-words ${
+                            hw.completed
+                              ? "line-through text-emerald-400/80"
+                              : "text-white"
+                          }`}
+                        >
+                          {hw.task}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                      {hw.date && (
+                        <span className="text-[9px] sm:text-xs px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
+                          {hw.date}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHw(hw)}
+                        aria-label="Удалить домашнее задание"
+                        className="text-zinc-500 hover:text-red-400 transition p-0.5 sm:p-1 rounded-lg hover:bg-zinc-900 shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
