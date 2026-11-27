@@ -709,11 +709,11 @@ function IndexPage() {
                           }`}
                         >
                           {item.completed && (
-                            <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                            <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
                           )}
                         </span>
                         <span
-                          className={`text-[11px] sm:text-sm break-words ${
+                          className={`text-[11px] sm:text-sm wrap-break-word ${
                             item.completed
                               ? "line-through text-emerald-400/80"
                               : "text-white"
@@ -775,7 +775,7 @@ function IndexPage() {
                   value={taskDateIso}
                   onChange={(e) => setTaskDateIso(e.target.value)}
                   aria-label="Дата"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 [color-scheme:dark]"
+                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
                 />
 
                 <input
@@ -783,7 +783,7 @@ function IndexPage() {
                   value={taskTime}
                   onChange={(e) => setTaskTime(e.target.value)}
                   aria-label="Время"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 [color-scheme:dark]"
+                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
                 />
               </div>
             </form>
@@ -819,11 +819,11 @@ function IndexPage() {
                             }`}
                           >
                             {task.completed && (
-                              <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                              <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
                             )}
                           </span>
                           <span
-                            className={`text-[11px] sm:text-sm break-words ${
+                            className={`text-[11px] sm:text-sm wrap-break-word ${
                               task.completed
                                 ? "line-through text-emerald-400/80"
                                 : "text-white"
@@ -908,7 +908,7 @@ function IndexPage() {
                         }`}
                       >
                         {hw.completed && (
-                          <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-[3] animate-check-pop" />
+                          <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
                         )}
                       </span>
                       <div className="min-w-0">
@@ -916,7 +916,7 @@ function IndexPage() {
                           {hw.subject}
                         </p>
                         <p
-                          className={`text-[11px] sm:text-sm break-words ${
+                          className={`text-[11px] sm:text-sm wrap-break-word ${
                             hw.completed
                               ? "line-through text-emerald-400/80"
                               : "text-white"

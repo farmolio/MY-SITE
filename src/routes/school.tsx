@@ -900,7 +900,7 @@ function SchoolPage() {
                             )}
                           </div>
                           <p
-                            className={`text-[11px] sm:text-sm break-words transition-all duration-200 ${
+                            className={`text-[11px] sm:text-sm wrap-break-word transition-all duration-200 ${
                               hw.completed
                                 ? "line-through text-emerald-400/80"
                                 : "text-white"

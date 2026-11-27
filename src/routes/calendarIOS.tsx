@@ -344,7 +344,7 @@ function CalendarIOSPage() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <h3
-                          className={`text-xs sm:text-base font-bold break-words ${item.completed ? "line-through text-gray-400" : "text-gray-100"}`}
+                          className={`text-xs sm:text-base font-bold wrap-break-word ${item.completed ? "line-through text-gray-400" : "text-gray-100"}`}
                         >
                           {item.title}
                         </h3>
