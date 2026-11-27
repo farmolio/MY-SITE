@@ -13,6 +13,7 @@ import {
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
 import {
+  API_URL,
   deleteCalendarEventById,
   getStrapiAuthHeaders,
   getTodayIso,
@@ -29,8 +30,6 @@ export const Route = createFileRoute("/calendarIOS")({
   component: CalendarIOSPage,
 });
 
-const STRAPI_URL = "http://localhost:1337";
-
 function CalendarIOSPage() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
@@ -42,12 +41,14 @@ function CalendarIOSPage() {
   const [newTitle, setNewTitle] = useState("");
   const [newTime, setNewTime] = useState("12:00");
   const [newLocation, setNewLocation] = useState("");
-  const [newCategory, setNewCategory] = useState<CalendarCategory>("Фехтование");
+  const [newCategory, setNewCategory] =
+    useState<CalendarCategory>("Фехтование");
 
   const fetchEvents = async () => {
     setLoading(true);
     try {
-      const { items, strapiReachable } = await loadAllCalendarItems(selectedDate);
+      const { items, strapiReachable } =
+        await loadAllCalendarItems(selectedDate);
       setEvents(items);
       setSyncHint(
         strapiReachable
@@ -85,7 +86,7 @@ function CalendarIOSPage() {
     };
 
     try {
-      const res = await fetch(`${STRAPI_URL}/api/calendar-events`, {
+      const res = await fetch(`${API_URL}/api/calendar-events`, {
         method: "POST",
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify(payload),
@@ -126,7 +127,10 @@ function CalendarIOSPage() {
     setEvents(nextEvents);
 
     if (event.sourceType === "calendar" || !event.sourceType) {
-      await toggleCalendarEventCompleted(event.documentId || event.id, nextCompleted);
+      await toggleCalendarEventCompleted(
+        event.documentId || event.id,
+        nextCompleted,
+      );
       return;
     }
 
@@ -138,7 +142,7 @@ function CalendarIOSPage() {
       !String(targetId).startsWith("task-local-")
     ) {
       try {
-        await fetch(`${STRAPI_URL}/api/${event.sourceEndpoint}/${targetId}`, {
+        await fetch(`${API_URL}/api/${event.sourceEndpoint}/${targetId}`, {
           method: "PUT",
           headers: getStrapiAuthHeaders(true),
           body: JSON.stringify({ data: { completed: nextCompleted } }),
@@ -166,7 +170,7 @@ function CalendarIOSPage() {
       !String(targetId).startsWith("task-local-")
     ) {
       try {
-        await fetch(`${STRAPI_URL}/api/${event.sourceEndpoint}/${targetId}`, {
+        await fetch(`${API_URL}/api/${event.sourceEndpoint}/${targetId}`, {
           method: "DELETE",
           headers: getStrapiAuthHeaders(false),
         });

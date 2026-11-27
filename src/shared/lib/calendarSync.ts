@@ -1,6 +1,6 @@
-const API_URL =
+export const API_URL =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
-  "http://localhost:1337";
+  "https://my-site-backend-feq9.onrender.com";
 const STORAGE_CALENDAR_KEY = "personal_hub_calendar_events_v1";
 const STORAGE_TASKS_KEY = "personal_hub_tasks_v4";
 const STORAGE_DAILY_TASKS_KEY = "personal_hub_daily_tasks_v1";

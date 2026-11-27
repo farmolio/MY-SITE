@@ -1,8 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CalendarClock, Check, Plus, Search, Trash2 } from "lucide-react";
 import {
+  BookOpen,
+  CalendarClock,
+  Check,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import {
+  API_URL,
   createOrUpdateCalendarEvent,
   deleteCalendarEventById,
   fetchHomeworkCollection,
@@ -36,7 +44,6 @@ interface DaySchedule {
   lessons: string[];
 }
 
-const API_URL = "http://localhost:1337";
 const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v4";
 
 const WEEKDAY_LIST: SchoolWeekdayKey[] = ["mon", "tue", "wed", "thu", "fri"];
@@ -126,13 +133,22 @@ function getMondayStart(date: Date): Date {
   return copy;
 }
 
-function getWeekOffset(day: number, month: number, year: number, referenceDate: Date): number {
+function getWeekOffset(
+  day: number,
+  month: number,
+  year: number,
+  referenceDate: Date,
+): number {
   const currentMonday = getMondayStart(referenceDate).getTime();
   const targetMonday = getMondayStart(new Date(year, month - 1, day)).getTime();
   return Math.round((targetMonday - currentMonday) / (7 * 24 * 3600 * 1000));
 }
 
-function getWeekdayKeyFromDate(day: number, month: number, year: number): SchoolWeekdayKey | null {
+function getWeekdayKeyFromDate(
+  day: number,
+  month: number,
+  year: number,
+): SchoolWeekdayKey | null {
   const jsDay = new Date(year, month - 1, day).getDay();
   switch (jsDay) {
     case 1:
@@ -211,7 +227,9 @@ function SchoolPage() {
   const [nowClock, setNowClock] = useState<Date>(() => new Date());
   const autoInfo = useMemo(() => getAutoSchoolDay(nowClock), [nowClock]);
 
-  const [selectedDayKey, setSelectedDayKey] = useState<SchoolWeekdayKey | "auto">("auto");
+  const [selectedDayKey, setSelectedDayKey] = useState<
+    SchoolWeekdayKey | "auto"
+  >("auto");
   const activeDayKey: SchoolWeekdayKey =
     selectedDayKey === "auto" ? autoInfo.dayKey : selectedDayKey;
   const activeSchedule = SCHEDULE_8B[activeDayKey];
@@ -221,9 +239,9 @@ function SchoolPage() {
   }, [activeSchedule]);
 
   const [homeworks, setHomeworks] = useState<HomeworkItem[]>([]);
-  const [hwEndpoint, setHwEndpoint] = useState<"school-homeworks" | "school-grades">(
-    "school-grades",
-  );
+  const [hwEndpoint, setHwEndpoint] = useState<
+    "school-homeworks" | "school-grades"
+  >("school-grades");
   const [hwSubject, setHwSubject] = useState<string>("");
   const [hwTask, setHwTask] = useState("");
   const [selectedDay, setSelectedDay] = useState<number>(defaultDay);
@@ -233,8 +251,12 @@ function SchoolPage() {
   const [formError, setFormError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [isAdding, setIsAdding] = useState(false);
-  const [statusNote, setStatusNote] = useState("Проверка подключения к Strapi...");
-  const [highlightedHwId, setHighlightedHwId] = useState<string | number | null>(null);
+  const [statusNote, setStatusNote] = useState(
+    "Проверка подключения к Strapi...",
+  );
+  const [highlightedHwId, setHighlightedHwId] = useState<
+    string | number | null
+  >(null);
 
   const homeworkCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -271,7 +293,9 @@ function SchoolPage() {
     const loadHomeworks = async () => {
       let localHw: HomeworkItem[] = [];
       try {
-        localHw = JSON.parse(localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]");
+        localHw = JSON.parse(
+          localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]",
+        );
       } catch {
         localHw = [];
       }
@@ -294,9 +318,15 @@ function SchoolPage() {
                     (item.documentId && h.documentId === item.documentId) ||
                     h.id === item.id,
                 );
-                const day = Number(attrs.day ?? localMatch?.day ?? now.getDate());
-                const month = Number(attrs.month ?? localMatch?.month ?? now.getMonth() + 1);
-                const rawYear = Number(attrs.year ?? localMatch?.year ?? now.getFullYear());
+                const day = Number(
+                  attrs.day ?? localMatch?.day ?? now.getDate(),
+                );
+                const month = Number(
+                  attrs.month ?? localMatch?.month ?? now.getMonth() + 1,
+                );
+                const rawYear = Number(
+                  attrs.year ?? localMatch?.year ?? now.getFullYear(),
+                );
                 const year = rawYear < 100 ? 2000 + rawYear : rawYear;
 
                 return {
@@ -308,7 +338,9 @@ function SchoolPage() {
                   day,
                   month,
                   year,
-                  completed: Boolean(attrs.completed ?? localMatch?.completed ?? false),
+                  completed: Boolean(
+                    attrs.completed ?? localMatch?.completed ?? false,
+                  ),
                 };
               })
               .filter(
@@ -381,7 +413,11 @@ function SchoolPage() {
       return;
     }
 
-    const dateWeekday = getWeekdayKeyFromDate(selectedDay, selectedMonth, selectedYear);
+    const dateWeekday = getWeekdayKeyFromDate(
+      selectedDay,
+      selectedMonth,
+      selectedYear,
+    );
     if (dateWeekday) {
       const dayLessons = SCHEDULE_8B[dateWeekday].lessons;
       const matched = dayLessons.some(
@@ -402,7 +438,11 @@ function SchoolPage() {
 
     const calendarId = await createOrUpdateCalendarEvent({
       title: `ДЗ (${cleanSubject}): ${cleanTask}`,
-      date: toIsoDate(Number(selectedDay), Number(selectedMonth), Number(selectedYear)),
+      date: toIsoDate(
+        Number(selectedDay),
+        Number(selectedMonth),
+        Number(selectedYear),
+      ),
       time: "12:00",
       category: "Школа",
       completed: false,
@@ -460,7 +500,9 @@ function SchoolPage() {
         const reason =
           responseBody?.error?.message || `ошибка Strapi (${res.status})`;
         setFormError(`В Strapi не сохранилось: ${reason}`);
-        setStatusNote(`Ошибка Strapi (${res.status}) — сохранено в календарь и браузер`);
+        setStatusNote(
+          `Ошибка Strapi (${res.status}) — сохранено в календарь и браузер`,
+        );
       }
     } catch {
       setFormError("Нет связи со Strapi — сохранено в календарь и браузер.");
@@ -481,7 +523,10 @@ function SchoolPage() {
     await toggleCalendarEventCompleted(hw.calendarId, nextCompleted);
 
     const targetId = hw.documentId ?? hw.id;
-    if (String(targetId).startsWith("hw-local-") || String(targetId).startsWith("local-")) {
+    if (
+      String(targetId).startsWith("hw-local-") ||
+      String(targetId).startsWith("local-")
+    ) {
       return;
     }
 
@@ -504,7 +549,10 @@ function SchoolPage() {
     await deleteCalendarEventById(hw.calendarId);
 
     const targetId = hw.documentId ?? hw.id;
-    if (String(targetId).startsWith("hw-local-") || String(targetId).startsWith("local-")) {
+    if (
+      String(targetId).startsWith("hw-local-") ||
+      String(targetId).startsWith("local-")
+    ) {
       return;
     }
 
@@ -554,7 +602,11 @@ function SchoolPage() {
 
     const filtered = q
       ? unique.filter((hw) => {
-          const formatted = formatDateRu(hw.day, hw.month, hw.year).toLowerCase();
+          const formatted = formatDateRu(
+            hw.day,
+            hw.month,
+            hw.year,
+          ).toLowerCase();
           return (
             hw.subject.toLowerCase().includes(q) ||
             hw.task.toLowerCase().includes(q) ||
@@ -657,7 +709,8 @@ function SchoolPage() {
               </button>
               {WEEKDAY_LIST.map((key) => {
                 const item = SCHEDULE_8B[key];
-                const isSelected = activeDayKey === key && selectedDayKey !== "auto";
+                const isSelected =
+                  activeDayKey === key && selectedDayKey !== "auto";
                 return (
                   <button
                     key={key}
@@ -850,8 +903,14 @@ function SchoolPage() {
               <div className="space-y-1.5 sm:space-y-2.5">
                 {orderedHomeworks.map((hw) => {
                   const weekTag = getWeekTag(hw);
-                  const weekdayKey = getWeekdayKeyFromDate(hw.day, hw.month, hw.year);
-                  const weekdayShort = weekdayKey ? SCHEDULE_8B[weekdayKey].shortLabel : null;
+                  const weekdayKey = getWeekdayKeyFromDate(
+                    hw.day,
+                    hw.month,
+                    hw.year,
+                  );
+                  const weekdayShort = weekdayKey
+                    ? SCHEDULE_8B[weekdayKey].shortLabel
+                    : null;
                   const isHighlighted = highlightedHwId === hw.id;
 
                   return (

@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  API_URL,
   createOrUpdateCalendarEvent,
   deleteCalendarEventById,
   fetchHomeworkCollection,
@@ -58,7 +59,6 @@ interface HomeworkItem {
   completed: boolean;
 }
 
-const API_URL = "http://localhost:1337";
 const STORAGE_TASKS_KEY = "personal_hub_tasks_v2";
 const STORAGE_DAILY_KEY = "personal_hub_daily_tasks_v1";
 const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v2";
@@ -173,13 +173,19 @@ function IndexPage() {
       let localHw: HomeworkItem[] = [];
 
       try {
-        localTasks = JSON.parse(localStorage.getItem(STORAGE_TASKS_KEY) || "[]");
+        localTasks = JSON.parse(
+          localStorage.getItem(STORAGE_TASKS_KEY) || "[]",
+        );
       } catch {}
       try {
-        localDaily = JSON.parse(localStorage.getItem(STORAGE_DAILY_KEY) || "[]");
+        localDaily = JSON.parse(
+          localStorage.getItem(STORAGE_DAILY_KEY) || "[]",
+        );
       } catch {}
       try {
-        localHw = JSON.parse(localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]");
+        localHw = JSON.parse(
+          localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]",
+        );
       } catch {}
 
       if (localTasks.length) setTasks(localTasks);
@@ -350,15 +356,19 @@ function IndexPage() {
         if (created?.data) {
           const updated = next.map((i) =>
             i.id === temp.id
-              ? { ...i, id: created.data.id, documentId: created.data.documentId }
+              ? {
+                  ...i,
+                  id: created.data.id,
+                  documentId: created.data.documentId,
+                }
               : i,
           );
           setTasks(updated);
           saveLocalTasks(updated);
         }
       }
-    } catch {}
-    finally {
+    } catch {
+    } finally {
       setIsAddingTask(false);
     }
   };
@@ -448,15 +458,19 @@ function IndexPage() {
         if (created?.data) {
           const updated = next.map((i) =>
             i.id === temp.id
-              ? { ...i, id: created.data.id, documentId: created.data.documentId }
+              ? {
+                  ...i,
+                  id: created.data.id,
+                  documentId: created.data.documentId,
+                }
               : i,
           );
           setDailyTasks(updated);
           saveLocalDaily(updated);
         }
       }
-    } catch {}
-    finally {
+    } catch {
+    } finally {
       setIsAddingDaily(false);
     }
   };
@@ -471,7 +485,10 @@ function IndexPage() {
     await toggleCalendarEventCompleted(item.calendarId, nextCompleted);
 
     const id = item.documentId ?? item.id;
-    if (String(id).startsWith("daily-local-") || String(id).startsWith("local-"))
+    if (
+      String(id).startsWith("daily-local-") ||
+      String(id).startsWith("local-")
+    )
       return;
     try {
       await fetch(`${API_URL}/api/daily-tasks/${id}`, {
@@ -489,7 +506,10 @@ function IndexPage() {
     await deleteCalendarEventById(item.calendarId);
 
     const id = item.documentId ?? item.id;
-    if (String(id).startsWith("daily-local-") || String(id).startsWith("local-"))
+    if (
+      String(id).startsWith("daily-local-") ||
+      String(id).startsWith("local-")
+    )
       return;
     try {
       await fetch(`${API_URL}/api/daily-tasks/${id}`, {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { LogIn, LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import { Header } from "../shared/ui/header";
+import { API_URL } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/profile")({
   component: ProfilePage,
@@ -13,7 +14,6 @@ interface StrapiUser {
   email?: string;
 }
 
-const API_URL = "http://localhost:1337";
 const TOKEN_STORAGE_KEY = "personal_hub_strapi_jwt";
 const USER_STORAGE_KEY = "personal_hub_strapi_user";
 
