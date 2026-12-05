@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   BookOpen,
   CalendarClock,
@@ -18,6 +19,7 @@ import {
   toIsoDate,
   toggleCalendarEventCompleted,
 } from "../shared/lib/calendarSync";
+import { isUserAuthenticated } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/school")({
   component: SchoolPage,
@@ -58,8 +60,8 @@ const SCHEDULE_8B: Record<SchoolWeekdayKey, DaySchedule> = {
       "ДШ (спортзал)",
       "Қазақ тілі",
       "Алгебра",
-      "Көркем еңбек",
       "Физика",
+      "Көркем еңбек",
       "Сынып сағаты",
       "The world of Abai",
     ],
@@ -266,6 +268,26 @@ function SchoolPage() {
     }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  if (!isUserAuthenticated()) {
+    return (
+      <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
+        <Header />
+        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-4">
+          <h1 className="text-xl font-black text-red-500">Доступ закрыт</h1>
+          <p className="text-xs text-zinc-400">
+            Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
+          </p>
+          <Link
+            to="/profile"
+            className="inline-block rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white transition"
+          >
+            Перейти в профиль
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   useEffect(() => {
     if (!uniqueDayLessons.includes(hwSubject)) {

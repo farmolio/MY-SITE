@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
+import { Link } from "@tanstack/react-router";
 import {
   API_URL,
   deleteCalendarEventById,
@@ -25,6 +26,7 @@ import type {
   CalendarCategory,
   CalendarEventRecord,
 } from "../shared/lib/calendarSync";
+import { isUserAuthenticated } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/calendarIOS")({
   component: CalendarIOSPage,
@@ -65,6 +67,26 @@ function CalendarIOSPage() {
   useEffect(() => {
     fetchEvents();
   }, []);
+
+  if (!isUserAuthenticated()) {
+    return (
+      <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
+        <Header />
+        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-4">
+          <h1 className="text-xl font-black text-red-500">Доступ закрыт</h1>
+          <p className="text-xs text-zinc-400">
+            Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
+          </p>
+          <Link
+            to="/profile"
+            className="inline-block rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white transition"
+          >
+            Перейти в профиль
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const handleAddEvent = async (e: React.FormEvent) => {
     e.preventDefault();

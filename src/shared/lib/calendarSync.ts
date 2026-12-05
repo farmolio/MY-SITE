@@ -40,18 +40,26 @@ export interface SyncCalendarInput {
   completed?: boolean;
 }
 
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function isUserAuthenticated(): boolean {
+  return Boolean(getAuthToken());
+}
+
 export function getStrapiAuthHeaders(hasJsonBody = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (hasJsonBody) {
     headers["Content-Type"] = "application/json";
   }
-  try {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  } catch {
-    // Игнорируем ошибку доступа к localStorage
+  const token = getAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
@@ -178,6 +186,8 @@ export async function createOrUpdateCalendarEvent(
   ];
   writeLocalCalendarEvents(nextLocal);
 
+  if (!isUserAuthenticated()) return localId;
+
   const payload = {
     data: {
       title: input.title,
@@ -246,7 +256,9 @@ export async function toggleCalendarEventCompleted(
   );
   writeLocalCalendarEvents(updatedLocal);
 
-  if (String(calendarId).startsWith("cal-local-")) return;
+  if (!isUserAuthenticated() || String(calendarId).startsWith("cal-local-")) {
+    return;
+  }
 
   try {
     await fetch(`${API_URL}/api/calendar-events/${calendarId}`, {
@@ -271,7 +283,9 @@ export async function deleteCalendarEventById(
   );
   writeLocalCalendarEvents(filteredLocal);
 
-  if (String(calendarId).startsWith("cal-local-")) return;
+  if (!isUserAuthenticated() || String(calendarId).startsWith("cal-local-")) {
+    return;
+  }
 
   try {
     await fetch(`${API_URL}/api/calendar-events/${calendarId}`, {
@@ -287,6 +301,10 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   items: CalendarEventRecord[];
   strapiReachable: boolean;
 }> {
+  if (!isUserAuthenticated()) {
+    return { items: [], strapiReachable: false };
+  }
+
   const localCal = readLocalCalendarEvents();
   const localTasks = readLocalArray(STORAGE_TASKS_KEY);
   const localDailyTasks = readLocalArray(STORAGE_DAILY_TASKS_KEY);
@@ -449,7 +467,12 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   const rawTasksList = [...strapiTasks, ...localTasks];
   for (const rawTask of rawTasksList) {
     const attrs = rawTask.attributes ?? rawTask;
-    const title = attrs.Title || attrs.title || attrs.name;
+    const rawName = attrs.category ?? rawTask.name ?? "";
+    const rawDesc = attrs.Title ?? attrs.title ?? rawTask.description ?? "";
+    const title =
+      rawName && rawDesc
+        ? `${rawName}: ${rawDesc}`
+        : rawName || rawDesc || attrs.name;
     if (!title) continue;
 
     const rawDateValue = attrs.date || attrs.dueDate;
@@ -474,7 +497,7 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
         title,
         date,
         time,
-        category: String(attrs.category || "Личное"),
+        category: String(rawName || "Задача"),
         completed: Boolean(attrs.completed),
         sourceType: "task",
         sourceId: rawTask.id,

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
@@ -20,6 +21,7 @@ import {
   toIsoDate,
   toggleCalendarEventCompleted,
 } from "../shared/lib/calendarSync";
+import { isUserAuthenticated } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/")({
   component: IndexPage,
@@ -29,13 +31,13 @@ interface TaskItem {
   id: string | number;
   documentId?: string;
   calendarId?: string;
-  title: string;
+  name: string; // хранится в поле category в Strapi
+  description: string; // хранится в поле Title в Strapi
   day: number;
   month: number;
   year: number;
   time: string;
   completed: boolean;
-  category: "daily" | "event";
 }
 
 interface DailyTaskItem {
@@ -59,7 +61,7 @@ interface HomeworkItem {
   completed: boolean;
 }
 
-const STORAGE_TASKS_KEY = "personal_hub_tasks_v2";
+const STORAGE_TASKS_KEY = "personal_hub_tasks_v4";
 const STORAGE_DAILY_KEY = "personal_hub_daily_tasks_v1";
 const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v2";
 const STORAGE_STREAK_KEY = "personal_hub_clean_food_start_v1";
@@ -89,8 +91,8 @@ function IndexPage() {
   }, [todayIso]);
 
   const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [taskTitle, setTaskTitle] = useState("");
-  const [taskCategory, setTaskCategory] = useState<"daily" | "event">("daily");
+  const [taskName, setTaskName] = useState(""); // -> category
+  const [taskDescription, setTaskDescription] = useState(""); // -> Title
   const [taskDateIso, setTaskDateIso] = useState(() => getTodayIso());
   const [taskTime, setTaskTime] = useState("12:00");
   const [isAddingTask, setIsAddingTask] = useState(false);
@@ -165,6 +167,26 @@ function IndexPage() {
     }
     return result;
   };
+
+  if (!isUserAuthenticated()) {
+    return (
+      <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
+        <Header />
+        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-4">
+          <h1 className="text-xl font-black text-red-500">Доступ закрыт</h1>
+          <p className="text-xs text-zinc-400">
+            Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
+          </p>
+          <Link
+            to="/profile"
+            className="inline-block rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white transition"
+          >
+            Перейти в профиль
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   useEffect(() => {
     const load = async () => {
@@ -244,17 +266,19 @@ function IndexPage() {
                   (item.documentId && t.documentId === item.documentId) ||
                   t.id === item.id,
               );
+              const rawTitle = a.Title ?? a.title ?? "";
+              const rawCategory = a.category ?? "";
               return {
                 id: item.id,
                 documentId: item.documentId,
                 calendarId: match?.calendarId,
-                title: a.title ?? a.Title ?? a.name ?? "Без названия",
+                name: rawCategory || rawTitle || "Без названия",
+                description: rawCategory ? rawTitle : "",
                 day: Number(a.day ?? match?.day ?? today.day),
                 month: Number(a.month ?? match?.month ?? today.month),
                 year: Number(a.year ?? match?.year ?? today.year),
                 time: a.time || match?.time || "12:00",
                 completed: Boolean(a.completed),
-                category: a.category === "event" ? "event" : "daily",
               };
             });
             if (mapped.length || !localTasks.length) {
@@ -303,37 +327,44 @@ function IndexPage() {
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = taskTitle.trim();
-    if (!trimmed || isAddingTask) return;
+    const cleanName = taskName.trim();
+    const cleanDescription = taskDescription.trim();
+    if ((!cleanName && !cleanDescription) || isAddingTask) return;
     setIsAddingTask(true);
 
+    const finalName = cleanName || "Задача";
     const parsed = parseIsoParts(taskDateIso, today);
     const eventIso = toIsoDate(parsed.day, parsed.month, parsed.year);
     const chosenTime = taskTime || "12:00";
 
+    const calendarTitle = cleanDescription
+      ? `${finalName}: ${cleanDescription}`
+      : finalName;
+
     const calendarId = await createOrUpdateCalendarEvent({
-      title: trimmed,
+      title: calendarTitle,
       date: eventIso,
       time: chosenTime,
-      category: "Личное",
+      category: finalName,
       completed: false,
     });
 
     const temp: TaskItem = {
       id: `task-local-${Date.now()}`,
       calendarId,
-      title: trimmed,
+      name: finalName,
+      description: cleanDescription,
       day: parsed.day,
       month: parsed.month,
       year: parsed.year,
       time: chosenTime,
       completed: false,
-      category: taskCategory,
     };
     const next = [temp, ...tasks];
     setTasks(next);
     saveLocalTasks(next);
-    setTaskTitle("");
+    setTaskName("");
+    setTaskDescription("");
 
     try {
       const res = await fetch(`${API_URL}/api/tasks`, {
@@ -341,13 +372,14 @@ function IndexPage() {
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify({
           data: {
-            title: temp.title,
+            category: temp.name, // Название -> в category
+            Title: temp.description, // Описание -> в Title
             day: temp.day,
             month: temp.month,
             year: temp.year,
             time: temp.time,
             completed: false,
-            category: temp.category,
+            repeatDaily: false,
           },
         }),
       });
@@ -366,8 +398,12 @@ function IndexPage() {
           setTasks(updated);
           saveLocalTasks(updated);
         }
+      } else {
+        const errJson = await res.json().catch(() => null);
+        console.error("Ошибка сохранения Task в Strapi:", res.status, errJson);
       }
-    } catch {
+    } catch (err) {
+      console.error("Сетевая ошибка сохранения Task:", err);
     } finally {
       setIsAddingTask(false);
     }
@@ -595,7 +631,8 @@ function IndexPage() {
     if (!q) return unique;
     return unique.filter(
       (t) =>
-        t.title.toLowerCase().includes(q) ||
+        (t.name || "").toLowerCase().includes(q) ||
+        (t.description || "").toLowerCase().includes(q) ||
         formatTaskDate(t.day, t.month, t.year).includes(q) ||
         (t.time || "").toLowerCase().includes(q),
     );
@@ -611,8 +648,6 @@ function IndexPage() {
       ),
     [dailyTasks, today],
   );
-
-  const categoryLabel = { daily: "Задача", event: "Событие" };
 
   return (
     <>
@@ -762,9 +797,9 @@ function IndexPage() {
               <div className="flex gap-1.5 sm:gap-2">
                 <input
                   type="text"
-                  value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  placeholder="Добавить задачу или событие..."
+                  value={taskName}
+                  onChange={(e) => setTaskName(e.target.value)}
+                  placeholder="Добавьте название..."
                   className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
                 />
                 <button
@@ -777,19 +812,15 @@ function IndexPage() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
-                <select
-                  value={taskCategory}
-                  onChange={(e) =>
-                    setTaskCategory(e.target.value as "daily" | "event")
-                  }
-                  aria-label="Тип записи"
-                  className="col-span-2 sm:col-span-1 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500"
-                >
-                  <option value="daily">Задача</option>
-                  <option value="event">Событие</option>
-                </select>
+              <input
+                type="text"
+                value={taskDescription}
+                onChange={(e) => setTaskDescription(e.target.value)}
+                placeholder="Добавьте описание..."
+                className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+              />
 
+              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
                 <input
                   type="date"
                   value={taskDateIso}
@@ -842,15 +873,28 @@ function IndexPage() {
                               <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
                             )}
                           </span>
-                          <span
-                            className={`text-[11px] sm:text-sm wrap-break-word ${
-                              task.completed
-                                ? "line-through text-emerald-400/80"
-                                : "text-white"
-                            }`}
-                          >
-                            {task.title}
-                          </span>
+                          <div className="min-w-0">
+                            <p
+                              className={`text-[11px] sm:text-sm font-semibold wrap-break-word ${
+                                task.completed
+                                  ? "line-through text-emerald-400/80"
+                                  : "text-white"
+                              }`}
+                            >
+                              {task.name}
+                            </p>
+                            {task.description && (
+                              <p
+                                className={`text-[10px] sm:text-xs wrap-break-word mt-0.5 ${
+                                  task.completed
+                                    ? "line-through text-emerald-400/60"
+                                    : "text-zinc-400"
+                                }`}
+                              >
+                                {task.description}
+                              </p>
+                            )}
+                          </div>
                         </button>
 
                         <button
@@ -877,9 +921,6 @@ function IndexPage() {
                               {task.time}
                             </span>
                           )}
-                          <span className="text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 shrink-0">
-                            {categoryLabel[task.category]}
-                          </span>
                         </div>
 
                         <button
