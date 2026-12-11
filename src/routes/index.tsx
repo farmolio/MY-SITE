@@ -331,7 +331,7 @@ function IndexPage() {
               );
               return {
                 id: item.id,
-                documentId: item.documentId,
+                documentId: item.documentId ?? a.documentId,
                 calendarId: match?.calendarId,
                 title: a.title ?? a.Title ?? "Без названия",
                 day: Number(a.day ?? match?.day ?? today.day),
@@ -491,8 +491,9 @@ function IndexPage() {
       completed: false,
     });
 
+    const tempId = `daily-local-${Date.now()}`;
     const temp: DailyTaskItem = {
-      id: `daily-local-${Date.now()}`,
+      id: tempId,
       calendarId,
       title: trimmed,
       day: today.day,
@@ -519,23 +520,30 @@ function IndexPage() {
           },
         }),
       });
-      if (res.ok) {
-        const created = await res.json();
-        if (created?.data) {
-          const updated = next.map((i) =>
-            i.id === temp.id
-              ? {
-                  ...i,
-                  id: created.data.id,
-                  documentId: created.data.documentId,
-                }
-              : i,
-          );
-          setDailyTasks(updated);
-          saveLocalDaily(updated);
-        }
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.data) {
+        const created = body.data;
+        const createdAttrs = created.attributes ?? created;
+        const updated = next.map((i) =>
+          i.id === tempId
+            ? {
+                ...i,
+                id: created.id ?? tempId,
+                documentId: created.documentId ?? createdAttrs.documentId,
+              }
+            : i,
+        );
+        setDailyTasks(updated);
+        saveLocalDaily(updated);
+        setStatusNote("Ежедневная задача сохранена в Strapi");
+      } else {
+        const errText = body?.error?.message || `HTTP ${res.status}`;
+        console.error("Ошибка создания daily-task:", res.status, body);
+        setStatusNote(`daily-tasks не сохранилось в Strapi: ${errText}`);
       }
-    } catch {
+    } catch (err) {
+      console.error("Сетевая ошибка daily-task:", err);
+      setStatusNote("Нет связи со Strapi — сохранено только локально");
     } finally {
       setIsAddingDaily(false);
     }
@@ -552,16 +560,23 @@ function IndexPage() {
 
     const id = item.documentId ?? item.id;
     if (
+      !id ||
       String(id).startsWith("daily-local-") ||
       String(id).startsWith("local-")
     )
       return;
     try {
-      await fetch(`${API_URL}/api/daily-tasks/${id}`, {
+      const res = await fetch(`${API_URL}/api/daily-tasks/${id}`, {
         method: "PUT",
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify({ data: { completed: nextCompleted } }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setStatusNote(
+          `Ошибка обновления daily-task: ${body?.error?.message || res.status}`,
+        );
+      }
     } catch {}
   };
 
@@ -571,18 +586,30 @@ function IndexPage() {
     saveLocalDaily(next);
     await deleteCalendarEventById(item.calendarId);
 
-    const id = item.documentId ?? item.id;
+    const targetId = item.documentId ?? item.id;
     if (
-      String(id).startsWith("daily-local-") ||
-      String(id).startsWith("local-")
-    )
+      !targetId ||
+      String(targetId).startsWith("daily-local-") ||
+      String(targetId).startsWith("local-")
+    ) {
       return;
+    }
+
     try {
-      await fetch(`${API_URL}/api/daily-tasks/${id}`, {
+      const res = await fetch(`${API_URL}/api/daily-tasks/${targetId}`, {
         method: "DELETE",
         headers: getStrapiAuthHeaders(false),
       });
-    } catch {}
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        console.error("Ошибка удаления daily-task:", res.status, body);
+        setStatusNote(
+          `Не удалось удалить в Strapi: ${body?.error?.message || res.status}`,
+        );
+      }
+    } catch (err) {
+      console.error("Сетевая ошибка при удалении daily-task:", err);
+    }
   };
 
   const handleToggleHw = async (hw: HomeworkItem) => {
