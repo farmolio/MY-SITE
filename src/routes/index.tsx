@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
+import { DailyProgressPhotos } from "../shared/ui/DailyProgressPhotos";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Calendar,
   Check,
+  CheckCircle2,
   Clock,
   Plus,
   RotateCcw,
@@ -31,8 +33,8 @@ interface TaskItem {
   id: string | number;
   documentId?: string;
   calendarId?: string;
-  name: string; // хранится в поле category в Strapi
-  description: string; // хранится в поле Title в Strapi
+  name: string;
+  description: string;
   day: number;
   month: number;
   year: number;
@@ -66,6 +68,7 @@ const STORAGE_DAILY_KEY = "personal_hub_daily_tasks_v1";
 const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v2";
 const STORAGE_STREAK_KEY = "personal_hub_clean_food_start_v1";
 const STORAGE_RELAPSES_KEY = "personal_hub_relapses_v1";
+const STORAGE_CLOSED_DAYS_KEY = "personal_hub_closed_days_v1";
 
 function parseIsoParts(
   iso: string,
@@ -83,6 +86,17 @@ function formatTaskDate(day: number, month: number, year: number): string {
   return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
 }
 
+function normalizeStartIso(raw: string | null): string {
+  if (!raw) return getTodayIso();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return getTodayIso();
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const d = String(parsed.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function IndexPage() {
   const todayIso = useMemo(() => getTodayIso(), []);
   const today = useMemo(() => {
@@ -91,8 +105,8 @@ function IndexPage() {
   }, [todayIso]);
 
   const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [taskName, setTaskName] = useState(""); // -> category
-  const [taskDescription, setTaskDescription] = useState(""); // -> Title
+  const [taskName, setTaskName] = useState("");
+  const [taskDescription, setTaskDescription] = useState("");
   const [taskDateIso, setTaskDateIso] = useState(() => getTodayIso());
   const [taskTime, setTaskTime] = useState("12:00");
   const [isAddingTask, setIsAddingTask] = useState(false);
@@ -111,9 +125,21 @@ function IndexPage() {
     "Проверка подключения к Strapi...",
   );
 
-  const [streakStart, setStreakStart] = useState(
-    () => localStorage.getItem(STORAGE_STREAK_KEY) || new Date().toISOString(),
+  const [streakStartIso, setStreakStartIso] = useState(() =>
+    normalizeStartIso(localStorage.getItem(STORAGE_STREAK_KEY)),
   );
+  const [hasTodayPhoto, setHasTodayPhoto] = useState(false);
+  const [closedDays, setClosedDays] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(
+        localStorage.getItem(STORAGE_CLOSED_DAYS_KEY) || "[]",
+      );
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [relapseReason, setRelapseReason] = useState("");
   const [relapses, setRelapses] = useState<
     Array<{ date: string; reason: string }>
@@ -126,9 +152,13 @@ function IndexPage() {
   });
 
   const cleanDays = useMemo(() => {
-    const startMs = new Date(streakStart).getTime();
-    return Math.max(1, Math.floor((Date.now() - startMs) / 86400000) + 1);
-  }, [streakStart]);
+    const [sy, sm, sd] = streakStartIso.split("-").map(Number);
+    const [ty, tm, td] = todayIso.split("-").map(Number);
+    const startUtc = Date.UTC(sy, sm - 1, sd);
+    const todayUtc = Date.UTC(ty, tm - 1, td);
+    const diff = Math.floor((todayUtc - startUtc) / 86400000);
+    return Math.max(1, diff + 1);
+  }, [streakStartIso, todayIso]);
 
   const saveLocalTasks = (items: TaskItem[]) =>
     localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(items));
@@ -372,8 +402,8 @@ function IndexPage() {
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify({
           data: {
-            category: temp.name, // Название -> в category
-            Title: temp.description, // Описание -> в Title
+            category: temp.name,
+            Title: temp.description,
             day: temp.day,
             month: temp.month,
             year: temp.year,
@@ -594,17 +624,18 @@ function IndexPage() {
   };
 
   const handleRelapseReset = () => {
-    const nowIso = new Date().toISOString();
     const entry = {
       date: new Date().toLocaleDateString("ru-RU"),
-      reason: relapseReason.trim() || "Срыв на вредную еду",
+      reason: relapseReason.trim() || "Срыв режима",
     };
     const nextRelapses = [entry, ...relapses].slice(0, 5);
     setRelapses(nextRelapses);
-    setStreakStart(nowIso);
+    setStreakStartIso(todayIso);
+    setClosedDays([]);
     setRelapseReason("");
-    localStorage.setItem(STORAGE_STREAK_KEY, nowIso);
+    localStorage.setItem(STORAGE_STREAK_KEY, todayIso);
     localStorage.setItem(STORAGE_RELAPSES_KEY, JSON.stringify(nextRelapses));
+    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify([]));
   };
 
   const q = searchQuery.trim().toLowerCase();
@@ -649,6 +680,24 @@ function IndexPage() {
     [dailyTasks, today],
   );
 
+  const completedDailyCount = useMemo(
+    () => todayDaily.filter((i) => i.completed).length,
+    [todayDaily],
+  );
+
+  const isDayReadyToClose =
+    hasTodayPhoto &&
+    (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
+
+  const isTodayClosed = closedDays.includes(todayIso);
+
+  const handleCloseToday = () => {
+    if (!isDayReadyToClose || isTodayClosed) return;
+    const nextClosed = [todayIso, ...closedDays];
+    setClosedDays(nextClosed);
+    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify(nextClosed));
+  };
+
   return (
     <>
       <style>{`
@@ -683,20 +732,45 @@ function IndexPage() {
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
-                  Чистый режим
+                  Чистый режим · Старт {streakStartIso}
                 </p>
-                <p className="text-lg sm:text-3xl font-black text-emerald-400 mt-0.5">
-                  День {cleanDays}
-                </p>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <p className="text-lg sm:text-3xl font-black text-emerald-400">
+                    День {cleanDays}
+                  </p>
+                  <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300">
+                    Задачи: {completedDailyCount}/{todayDaily.length} · Фото:{" "}
+                    {hasTodayPhoto ? "есть" : "нет"}
+                  </span>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={handleRelapseReset}
-                className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
-              >
-                <RotateCcw className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
-                Сбросить
-              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCloseToday}
+                  disabled={!isDayReadyToClose || isTodayClosed}
+                  className={`inline-flex items-center gap-1 rounded-lg sm:rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold transition ${
+                    isTodayClosed
+                      ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
+                      : isDayReadyToClose
+                        ? "bg-emerald-500 text-black hover:bg-emerald-400 active:scale-95"
+                        : "border border-zinc-800 bg-zinc-900 text-zinc-500 cursor-not-allowed"
+                  }`}
+                >
+                  <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  {isTodayClosed ? "День закрыт" : "Закрыть день"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRelapseReset}
+                  className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
+                >
+                  <RotateCcw className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
+                  Сбросить
+                </button>
+              </div>
             </div>
 
             <input
@@ -727,7 +801,7 @@ function IndexPage() {
                   type="text"
                   value={dailyTitle}
                   onChange={(e) => setDailyTitle(e.target.value)}
-                  placeholder="Новая ежедневная задача..."
+                  placeholder="Например: Читать 3 стр / 30 отжиманий..."
                   className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
                 />
                 <button
@@ -790,6 +864,12 @@ function IndexPage() {
                 </div>
               )}
             </div>
+
+            <DailyProgressPhotos
+              todayIso={todayIso}
+              currentDayNumber={cleanDays}
+              onTodayPhotoChange={setHasTodayPhoto}
+            />
           </section>
 
           <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
