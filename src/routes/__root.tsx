@@ -7,11 +7,15 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
+  React.useEffect(() => {
+    if ("serviceWorker" in navigator && import.meta.env.PROD) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
   return (
     <React.Fragment>
-      <div
-        className={`min-h-screen transition-colors duration-300`}
-      >
+      <div className={`min-h-screen transition-colors duration-300`}>
         <Outlet />
       </div>
     </React.Fragment>

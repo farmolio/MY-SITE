@@ -21,6 +21,7 @@ async function compressPhotoToDataUrl(
   file: File,
   maxWidth = 800,
   quality = 0.72,
+  mirror = true,
 ): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxWidth / bitmap.width);
@@ -33,6 +34,11 @@ async function compressPhotoToDataUrl(
 
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
+
+  if (mirror) {
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+  }
 
   ctx.drawImage(bitmap, 0, 0, width, height);
   return canvas.toDataURL("image/jpeg", quality);
@@ -77,9 +83,7 @@ export const DailyProgressPhotos: React.FC<DailyProgressPhotosProps> = ({
       localStorage.setItem(STORAGE_PHOTOS_KEY, JSON.stringify(next));
       setErrorMsg("");
     } catch {
-      setErrorMsg(
-        "Память браузера для фото заполнена — удали старые снимки.",
-      );
+      setErrorMsg("Память браузера для фото заполнена — удали старые снимки.");
     }
   };
 
