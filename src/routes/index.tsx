@@ -1,510 +1,566 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Header } from "../shared/ui/header";
 import { DailyProgressPhotos } from "../shared/ui/DailyProgressPhotos";
-import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import {
-  BookOpen,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Clock,
-  Plus,
-  RotateCcw,
-  Trash2,
-} from "lucide-react";
-import {
-  API_URL,
-  createOrUpdateCalendarEvent,
-  deleteCalendarEventById,
-  fetchHomeworkCollection,
-  getStrapiAuthHeaders,
-  getTodayIso,
-  toIsoDate,
-  toggleCalendarEventCompleted,
-} from "../shared/lib/calendarSync";
-import { isUserAuthenticated } from "../shared/lib/calendarSync";
+import { API_URL, getStrapiAuthHeaders } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/")({
-  component: IndexPage,
+  component: HomePage,
 });
 
-interface TaskItem {
+type Habit = {
   id: string | number;
   documentId?: string;
-  calendarId?: string;
-  name: string;
-  description: string;
-  day: number;
-  month: number;
-  year: number;
-  time: string;
-  completed: boolean;
-}
-
-interface DailyTaskItem {
-  id: string | number;
-  documentId?: string;
-  calendarId?: string;
   title: string;
+  completed: boolean;
   day: number;
   month: number;
   year: number;
+  order?: number;
+};
+
+type DayClosure = {
+  dateKey: string;
+  closedAt: string;
+  habitsCount: number;
+  totalHabits: number;
+  streakDays: number;
+};
+
+type StoredState = {
+  habits: Habit[];
+  lastActiveDateKey: string;
+  closures: DayClosure[];
+  streakDays: number;
+  startDate: string;
+  lastClosureResult?: {
+    dateKey: string;
+    message: string;
+    isSuccess: boolean;
+  };
+};
+
+type HabitDraft = {
+  title: string;
   completed: boolean;
+};
+
+const STORAGE_KEY = "clean_regime_hub_v1";
+const DEFAULT_START_DATE = "2026-12-12";
+
+const DEFAULT_HABITS: HabitDraft[] = [
+  { title: "Подъём до 07:00", completed: false },
+  { title: "Тренировка / активность", completed: false },
+  { title: "Чтение 30 минут", completed: false },
+  { title: "Без вредных привычек", completed: false },
+];
+
+function getDateParts(date = new Date()) {
+  const day = date.getDate();
+  const month = date.getMonth() + 1;
+  const year = date.getFullYear();
+  const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return { day, month, year, dateKey };
 }
 
-interface HomeworkItem {
-  id: string | number;
-  documentId?: string;
-  calendarId?: string;
-  subject: string;
-  task: string;
-  date: string;
-  completed: boolean;
+function parseIsoDateLocal(isoDate: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(year, month - 1, day);
+  if (
+    dt.getFullYear() !== year ||
+    dt.getMonth() !== month - 1 ||
+    dt.getDate() !== day
+  ) {
+    return null;
+  }
+  return dt;
 }
 
-const STORAGE_TASKS_KEY = "personal_hub_tasks_v4";
-const STORAGE_DAILY_KEY = "personal_hub_daily_tasks_v1";
-const STORAGE_HOMEWORK_KEY = "personal_hub_homework_v2";
-const STORAGE_STREAK_KEY = "personal_hub_clean_food_start_v1";
-const STORAGE_RELAPSES_KEY = "personal_hub_relapses_v1";
-const STORAGE_CLOSED_DAYS_KEY = "personal_hub_closed_days_v1";
+function formatDateRu(isoDate: string): string {
+  const dt = parseIsoDateLocal(isoDate);
+  if (!dt) return isoDate;
+  return dt.toLocaleDateString("ru-RU", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
 
-function parseIsoParts(
-  iso: string,
-  fallback: { year: number; month: number; day: number },
-) {
-  const parts = iso.split("-").map(Number);
-  if (parts.length === 3 && !parts.some(Number.isNaN)) {
-    return { year: parts[0], month: parts[1], day: parts[2] };
+function calculateStreakFromStart(startDate: string, now = new Date()): number {
+  const start = parseIsoDateLocal(startDate);
+  if (!start) return 1;
+  const startUtc = Date.UTC(
+    start.getFullYear(),
+    start.getMonth(),
+    start.getDate(),
+  );
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.floor((todayUtc - startUtc) / (1000 * 60 * 60 * 24));
+  return Math.max(1, diffDays + 1);
+}
+
+function getPreviousDateKey(dateKey: string): string {
+  const dt = parseIsoDateLocal(dateKey) ?? new Date();
+  dt.setDate(dt.getDate() - 1);
+  return getDateParts(dt).dateKey;
+}
+
+function createInitialState(now = new Date()): StoredState {
+  const { day, month, year, dateKey } = getDateParts(now);
+  return {
+    habits: DEFAULT_HABITS.map((h, idx) => ({
+      id: `local-${dateKey}-${idx}`,
+      title: h.title,
+      completed: h.completed,
+      day,
+      month,
+      year,
+      order: idx,
+    })),
+    lastActiveDateKey: dateKey,
+    closures: [],
+    streakDays: calculateStreakFromStart(DEFAULT_START_DATE, now),
+    startDate: DEFAULT_START_DATE,
+  };
+}
+
+function loadLocalState(): StoredState {
+  const fallback = createInitialState();
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<StoredState>;
+    const startDate =
+      typeof parsed.startDate === "string" && parseIsoDateLocal(parsed.startDate)
+        ? parsed.startDate
+        : DEFAULT_START_DATE;
+    const habits = Array.isArray(parsed.habits)
+      ? parsed.habits
+      : fallback.habits;
+    const closures = Array.isArray(parsed.closures) ? parsed.closures : [];
+    const lastActiveDateKey =
+      typeof parsed.lastActiveDateKey === "string"
+        ? parsed.lastActiveDateKey
+        : fallback.lastActiveDateKey;
+    const streakDays =
+      typeof parsed.streakDays === "number" && parsed.streakDays >= 1
+        ? parsed.streakDays
+        : calculateStreakFromStart(startDate);
+
+    return {
+      habits,
+      lastActiveDateKey,
+      closures,
+      streakDays,
+      startDate,
+      lastClosureResult: parsed.lastClosureResult,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveLocalState(state: StoredState) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function normalizeStrapiHabit(item: any, fallbackDate = getDateParts()): Habit {
+  const attrs = item?.attributes ?? item ?? {};
+  const day = Number(attrs.day) || fallbackDate.day;
+  const month = Number(attrs.month) || fallbackDate.month;
+  const year = Number(attrs.year) || fallbackDate.year;
+
+  return {
+    id: item?.id ?? attrs.id ?? `${day}-${month}-${year}-${Math.random()}`,
+    documentId: item?.documentId ?? attrs.documentId,
+    title: String(attrs.title ?? attrs.Title ?? attrs.name ?? "Задача"),
+    completed: Boolean(attrs.completed),
+    day,
+    month,
+    year,
+    order: typeof attrs.order === "number" ? attrs.order : 0,
+  };
+}
+
+function rolloverHabitsForToday(
+  currentHabits: Habit[],
+  now = new Date(),
+): Habit[] {
+  const today = getDateParts(now);
+  const todayHabits = currentHabits.filter(
+    (h) => h.day === today.day && h.month === today.month && h.year === today.year,
+  );
+  if (todayHabits.length > 0) {
+    return currentHabits;
+  }
+
+  const latestDate = currentHabits.reduce<{
+    day: number;
+    month: number;
+    year: number;
+    ts: number;
+  } | null>((acc, h) => {
+    const dt = new Date(h.year, h.month - 1, h.day);
+    const ts = dt.getTime();
+    if (Number.isNaN(ts)) return acc;
+    if (!acc || ts > acc.ts) {
+      return { day: h.day, month: h.month, year: h.year, ts };
+    }
+    return acc;
+  }, null);
+
+  const sourceHabits = latestDate
+    ? currentHabits.filter(
+        (h) =>
+          h.day === latestDate.day &&
+          h.month === latestDate.month &&
+          h.year === latestDate.year,
+      )
+    : [];
+
+  const templates: HabitDraft[] =
+    sourceHabits.length > 0
+      ? sourceHabits.map((h) => ({ title: h.title, completed: false }))
+      : DEFAULT_HABITS;
+
+  const freshTodayHabits: Habit[] = templates.map((tpl, idx) => ({
+    id: `local-${today.dateKey}-${idx}-${Date.now()}`,
+    title: tpl.title,
+    completed: false,
+    day: today.day,
+    month: today.month,
+    year: today.year,
+    order: idx,
+  }));
+
+  return [...currentHabits, ...freshTodayHabits];
+}
+
+function formatErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  if (typeof err === "string" && err.trim()) {
+    return err.trim();
   }
   return fallback;
 }
 
-function formatTaskDate(day: number, month: number, year: number): string {
-  if (!day || !month || !year) return "";
-  return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
-}
-
-function normalizeStartIso(raw: string | null): string {
-  if (!raw) return getTodayIso();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return getTodayIso();
-  const y = parsed.getFullYear();
-  const m = String(parsed.getMonth() + 1).padStart(2, "0");
-  const d = String(parsed.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function IndexPage() {
-  const todayIso = useMemo(() => getTodayIso(), []);
-  const today = useMemo(() => {
-    const [y, m, d] = todayIso.split("-").map(Number);
-    return { year: y, month: m, day: d };
-  }, [todayIso]);
-
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [taskName, setTaskName] = useState("");
-  const [taskDescription, setTaskDescription] = useState("");
-  const [taskDateIso, setTaskDateIso] = useState(() => getTodayIso());
-  const [taskTime, setTaskTime] = useState("12:00");
-  const [isAddingTask, setIsAddingTask] = useState(false);
-
-  const [dailyTasks, setDailyTasks] = useState<DailyTaskItem[]>([]);
-  const [dailyTitle, setDailyTitle] = useState("");
-  const [isAddingDaily, setIsAddingDaily] = useState(false);
-
-  const [homeworks, setHomeworks] = useState<HomeworkItem[]>([]);
-  const [hwEndpoint, setHwEndpoint] = useState<
-    "school-homeworks" | "school-grades"
-  >("school-grades");
-
-  const [searchQuery] = useState("");
-  const [statusNote, setStatusNote] = useState(
-    "Проверка подключения к Strapi...",
-  );
-
-  const [streakStartIso, setStreakStartIso] = useState(() =>
-    normalizeStartIso(localStorage.getItem(STORAGE_STREAK_KEY)),
-  );
-  const [hasTodayPhoto, setHasTodayPhoto] = useState(false);
-  const [closedDays, setClosedDays] = useState<string[]>(() => {
+async function readErrorDetail(res: Response): Promise<string> {
+  const statusPrefix = `HTTP ${res.status}`;
+  try {
+    const text = await res.text();
+    if (!text) return statusPrefix;
     try {
-      const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_CLOSED_DAYS_KEY) || "[]",
-      );
-      return Array.isArray(parsed) ? parsed : [];
+      const json = JSON.parse(text);
+      const msg =
+        json?.error?.message ||
+        json?.message ||
+        (typeof json?.error === "string" ? json.error : "");
+      return msg ? `${statusPrefix}: ${msg}` : statusPrefix;
     } catch {
-      return [];
+      return `${statusPrefix}: ${text.slice(0, 140)}`;
     }
-  });
-
-  const [relapseReason, setRelapseReason] = useState("");
-  const [relapses, setRelapses] = useState<
-    Array<{ date: string; reason: string }>
-  >(() => {
-    try {
-      return JSON.parse(localStorage.getItem(STORAGE_RELAPSES_KEY) || "[]");
-    } catch {
-      return [];
-    }
-  });
-
-  const cleanDays = useMemo(() => {
-    const [sy, sm, sd] = streakStartIso.split("-").map(Number);
-    const [ty, tm, td] = todayIso.split("-").map(Number);
-    const startUtc = Date.UTC(sy, sm - 1, sd);
-    const todayUtc = Date.UTC(ty, tm - 1, td);
-    const diff = Math.floor((todayUtc - startUtc) / 86400000);
-    return Math.max(1, diff + 1);
-  }, [streakStartIso, todayIso]);
-
-  const saveLocalTasks = (items: TaskItem[]) =>
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(items));
-  const saveLocalDaily = (items: DailyTaskItem[]) =>
-    localStorage.setItem(STORAGE_DAILY_KEY, JSON.stringify(items));
-  const saveLocalHw = (items: HomeworkItem[]) =>
-    localStorage.setItem(STORAGE_HOMEWORK_KEY, JSON.stringify(items));
-
-  const rolloverDaily = (items: DailyTaskItem[]): DailyTaskItem[] => {
-    const result = [...items];
-    const templates = new Map<string, DailyTaskItem>();
-    for (const item of result) {
-      const iso = toIsoDate(item.day, item.month, item.year);
-      if (iso < todayIso && !templates.has(item.title)) {
-        templates.set(item.title, item);
-      }
-    }
-    for (const tpl of templates.values()) {
-      const hasToday = result.some(
-        (i) =>
-          i.title === tpl.title &&
-          i.day === today.day &&
-          i.month === today.month &&
-          i.year === today.year,
-      );
-      if (!hasToday) {
-        result.unshift({
-          id: `daily-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          title: tpl.title,
-          day: today.day,
-          month: today.month,
-          year: today.year,
-          completed: false,
-        });
-      }
-    }
-    return result;
-  };
-
-  if (!isUserAuthenticated()) {
-    return (
-      <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
-        <Header />
-        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-4">
-          <h1 className="text-xl font-black text-red-500">Доступ закрыт</h1>
-          <p className="text-xs text-zinc-400">
-            Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
-          </p>
-          <Link
-            to="/profile"
-            className="inline-block rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white transition"
-          >
-            Перейти в профиль
-          </Link>
-        </div>
-      </div>
-    );
+  } catch {
+    return statusPrefix;
   }
+}
+
+function HomePage() {
+  const [state, setState] = useState<StoredState>(() => {
+    const loaded = loadLocalState();
+    const rolled = rolloverHabitsForToday(loaded.habits);
+    const todayParts = getDateParts();
+    const computedStreak = Math.max(
+      loaded.streakDays,
+      calculateStreakFromStart(loaded.startDate),
+    );
+    return {
+      ...loaded,
+      habits: rolled,
+      lastActiveDateKey: todayParts.dateKey,
+      streakDays: computedStreak,
+    };
+  });
+
+  const [newHabitTitle, setNewHabitTitle] = useState("");
+  const [isEditingStartDate, setIsEditingStartDate] = useState(false);
+  const [startDateInput, setStartDateInput] = useState(state.startDate);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isClosingDay, setIsClosingDay] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [hasTodayPhoto, setHasTodayPhoto] = useState(false);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
-    const load = async () => {
-      let localTasks: TaskItem[] = [];
-      let localDaily: DailyTaskItem[] = [];
-      let localHw: HomeworkItem[] = [];
+    saveLocalState(state);
+  }, [state]);
 
-      try {
-        localTasks = JSON.parse(
-          localStorage.getItem(STORAGE_TASKS_KEY) || "[]",
+  useEffect(() => {
+    const syncDayAndRemote = async () => {
+      setIsSyncing(true);
+      const now = new Date();
+      const today = getDateParts(now);
+
+      setState((prev) => {
+        const rolled = rolloverHabitsForToday(prev.habits, now);
+        const streak = Math.max(
+          prev.streakDays,
+          calculateStreakFromStart(prev.startDate, now),
         );
-      } catch {}
+        return {
+          ...prev,
+          habits: rolled,
+          lastActiveDateKey: today.dateKey,
+          streakDays: streak,
+        };
+      });
+
       try {
-        localDaily = JSON.parse(
-          localStorage.getItem(STORAGE_DAILY_KEY) || "[]",
+        const query = `${API_URL}/api/daily-tasks?filters[day][$eq]=${today.day}&filters[month][$eq]=${today.month}&filters[year][$eq]=${today.year}&sort[0]=id:asc&pagination[pageSize]=100`;
+        const res = await fetch(query, {
+          headers: getStrapiAuthHeaders(false),
+        });
+        if (!res.ok) {
+          const detail = await readErrorDetail(res);
+          setStatusNote(
+            `Сервер задач вернул ${detail} — используются локальные данные`,
+          );
+          return;
+        }
+        const json = await res.json();
+        const remoteList: Habit[] = Array.isArray(json?.data)
+          ? json.data.map((item: any) => normalizeStrapiHabit(item, today))
+          : [];
+
+        const currentLocalToday: Habit[] = stateRef.current.habits.filter(
+          (h) =>
+            h.day === today.day &&
+            h.month === today.month &&
+            h.year === today.year,
         );
-      } catch {}
-      try {
-        localHw = JSON.parse(
-          localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]",
-        );
-      } catch {}
 
-      if (localTasks.length) setTasks(localTasks);
-      if (localHw.length) setHomeworks(localHw);
+        let mergedToday: Habit[];
+        if (remoteList.length > 0) {
+          const localOnly: Habit[] = currentLocalToday.filter(
+            (l) =>
+              !remoteList.some(
+                (r) =>
+                  (r.documentId && l.documentId && r.documentId === l.documentId) ||
+                  String(r.id) === String(l.id) ||
+                  r.title.trim().toLowerCase() === l.title.trim().toLowerCase(),
+              ),
+          );
 
-      const rolled = rolloverDaily(localDaily);
-      if (rolled.length) {
-        setDailyTasks(rolled);
-        saveLocalDaily(rolled);
-      }
-
-      try {
-        const headers = getStrapiAuthHeaders(false);
-        const [hwResult, tasksRes, dailyRes] = await Promise.all([
-          fetchHomeworkCollection(),
-          fetch(`${API_URL}/api/tasks`, { headers }),
-          fetch(`${API_URL}/api/daily-tasks`, { headers }),
-        ]);
-
-        setHwEndpoint(hwResult.endpoint);
-        let ok = false;
-
-        if (hwResult.res?.ok) {
-          const json = await hwResult.res.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = localHw.find(
-                (h) =>
-                  (item.documentId && h.documentId === item.documentId) ||
-                  h.id === item.id,
-              );
-              return {
-                id: item.id,
-                documentId: item.documentId,
-                calendarId: match?.calendarId,
-                subject: a.subject ?? "Предмет",
-                task: a.Task ?? a.task ?? "Задание",
-                date: a.date ?? "",
-                completed: Boolean(a.completed ?? match?.completed),
-              };
-            });
-            setHomeworks(mapped);
-            saveLocalHw(mapped);
-            ok = true;
-          }
+          mergedToday = [
+            ...remoteList.map((r: Habit, idx: number) => ({
+              ...r,
+              order: r.order ?? idx,
+            })),
+            ...localOnly.map((l: Habit, idx: number) => ({
+              ...l,
+              order: remoteList.length + idx,
+            })),
+          ];
+        } else if (currentLocalToday.length > 0) {
+          mergedToday = currentLocalToday;
+        } else {
+          mergedToday = DEFAULT_HABITS.map((tpl, idx) => ({
+            id: `local-${today.dateKey}-${idx}`,
+            title: tpl.title,
+            completed: tpl.completed,
+            day: today.day,
+            month: today.month,
+            year: today.year,
+            order: idx,
+          }));
         }
 
-        if (tasksRes.ok) {
-          const json = await tasksRes.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = localTasks.find(
-                (t) =>
-                  (item.documentId && t.documentId === item.documentId) ||
-                  t.id === item.id,
-              );
-              const rawTitle = a.Title ?? a.title ?? "";
-              const rawCategory = a.category ?? "";
-              return {
-                id: item.id,
-                documentId: item.documentId,
-                calendarId: match?.calendarId,
-                name: rawCategory || rawTitle || "Без названия",
-                description: rawCategory ? rawTitle : "",
-                day: Number(a.day ?? match?.day ?? today.day),
-                month: Number(a.month ?? match?.month ?? today.month),
-                year: Number(a.year ?? match?.year ?? today.year),
-                time: a.time || match?.time || "12:00",
-                completed: Boolean(a.completed),
-              };
+        const otherDays = stateRef.current.habits.filter(
+          (h) =>
+            !(
+              h.day === today.day &&
+              h.month === today.month &&
+              h.year === today.year
+            ),
+        );
+
+        const nextHabits = [...otherDays, ...mergedToday];
+        setState((prev) => ({
+          ...prev,
+          habits: nextHabits,
+          lastActiveDateKey: today.dateKey,
+        }));
+
+        const unsyncedToday = mergedToday.filter(
+          (item) => !item.documentId && String(item.id).startsWith("local-"),
+        );
+
+        for (const item of unsyncedToday) {
+          try {
+            const postRes = await fetch(`${API_URL}/api/daily-tasks`, {
+              method: "POST",
+              headers: getStrapiAuthHeaders(true),
+              body: JSON.stringify({
+                data: {
+                  title: item.title,
+                  day: item.day,
+                  month: item.month,
+                  year: item.year,
+                  completed: item.completed,
+                },
+              }),
             });
-            if (mapped.length || !localTasks.length) {
-              setTasks(mapped);
-              saveLocalTasks(mapped);
+            const postBody = await postRes.json().catch(() => null);
+            if (postRes.ok && postBody?.data) {
+              const created = postBody.data;
+              const attrs = created.attributes ?? created;
+              setState((prev) => ({
+                ...prev,
+                habits: prev.habits.map((h) =>
+                  h.id === item.id
+                    ? {
+                        ...h,
+                        id: created.id ?? h.id,
+                        documentId: created.documentId ?? attrs.documentId,
+                      }
+                    : h,
+                ),
+              }));
             }
-            ok = true;
+          } catch {
+            // оставляем локально до следующей синхронизации
           }
         }
 
-        if (dailyRes.ok) {
-          const json = await dailyRes.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = rolled.find(
-                (d) =>
-                  (item.documentId && d.documentId === item.documentId) ||
-                  d.id === item.id,
-              );
-              return {
-                id: item.id,
-                documentId: item.documentId ?? a.documentId,
-                calendarId: match?.calendarId,
-                title: a.title ?? a.Title ?? "Без названия",
-                day: Number(a.day ?? match?.day ?? today.day),
-                month: Number(a.month ?? match?.month ?? today.month),
-                year: Number(a.year ?? match?.year ?? today.year),
-                completed: Boolean(a.completed),
-              };
-            });
-            const final = rolloverDaily(mapped.length ? mapped : rolled);
-            setDailyTasks(final);
-            saveLocalDaily(final);
-            ok = true;
-          }
-        }
-
-        setStatusNote(ok ? "Strapi подключён" : "Сохранение в браузере");
-      } catch {
-        setStatusNote("Strapi недоступен — сохранение в браузере");
+        setStatusNote(null);
+      } catch (err) {
+        setStatusNote(
+          `Нет связи с сервером задач (${formatErrorMessage(err, "ошибка сети")}) — работаем офлайн`,
+        );
+      } finally {
+        setIsSyncing(false);
       }
     };
-    load();
+
+    syncDayAndRemote();
+
+    const interval = window.setInterval(() => {
+      const now = new Date();
+      const { dateKey } = getDateParts(now);
+      if (stateRef.current.lastActiveDateKey !== dateKey) {
+        setState((prev) => {
+          const rolled = rolloverHabitsForToday(prev.habits, now);
+          const streak = Math.max(
+            prev.streakDays + 1,
+            calculateStreakFromStart(prev.startDate, now),
+          );
+          return {
+            ...prev,
+            habits: rolled,
+            lastActiveDateKey: dateKey,
+            streakDays: streak,
+          };
+        });
+      }
+    }, 60_000);
+
+    return () => window.clearInterval(interval);
   }, []);
 
-  const handleAddTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanName = taskName.trim();
-    const cleanDescription = taskDescription.trim();
-    if ((!cleanName && !cleanDescription) || isAddingTask) return;
-    setIsAddingTask(true);
+  const todayParts = getDateParts();
 
-    const finalName = cleanName || "Задача";
-    const parsed = parseIsoParts(taskDateIso, today);
-    const eventIso = toIsoDate(parsed.day, parsed.month, parsed.year);
-    const chosenTime = taskTime || "12:00";
+  const todayHabits = useMemo(() => {
+    return state.habits
+      .filter(
+        (h) =>
+          h.day === todayParts.day &&
+          h.month === todayParts.month &&
+          h.year === todayParts.year,
+      )
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [state.habits, todayParts.day, todayParts.month, todayParts.year]);
 
-    const calendarTitle = cleanDescription
-      ? `${finalName}: ${cleanDescription}`
-      : finalName;
+  const completedCount = useMemo(
+    () => todayHabits.filter((h) => h.completed).length,
+    [todayHabits],
+  );
 
-    const calendarId = await createOrUpdateCalendarEvent({
-      title: calendarTitle,
-      date: eventIso,
-      time: chosenTime,
-      category: finalName,
-      completed: false,
-    });
+  const isTodayClosed = useMemo(
+    () => state.closures.some((c) => c.dateKey === todayParts.dateKey),
+    [state.closures, todayParts.dateKey],
+  );
 
-    const temp: TaskItem = {
-      id: `task-local-${Date.now()}`,
-      calendarId,
-      name: finalName,
-      description: cleanDescription,
-      day: parsed.day,
-      month: parsed.month,
-      year: parsed.year,
-      time: chosenTime,
-      completed: false,
-    };
-    const next = [temp, ...tasks];
-    setTasks(next);
-    saveLocalTasks(next);
-    setTaskName("");
-    setTaskDescription("");
+  const handleToggleHabit = async (habit: Habit) => {
+    const nextCompleted = !habit.completed;
+
+    setState((prev) => ({
+      ...prev,
+      habits: prev.habits.map((h) =>
+        h.id === habit.id ? { ...h, completed: nextCompleted } : h,
+      ),
+    }));
+
+    const targetId = habit.documentId || habit.id;
+    if (!targetId || String(targetId).startsWith("local-")) {
+      return;
+    }
 
     try {
-      const res = await fetch(`${API_URL}/api/tasks`, {
-        method: "POST",
+      const res = await fetch(`${API_URL}/api/daily-tasks/${targetId}`, {
+        method: "PUT",
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify({
-          data: {
-            category: temp.name,
-            Title: temp.description,
-            day: temp.day,
-            month: temp.month,
-            year: temp.year,
-            time: temp.time,
-            completed: false,
-            repeatDaily: false,
-          },
+          data: { completed: nextCompleted },
         }),
       });
-      if (res.ok) {
-        const created = await res.json();
-        if (created?.data) {
-          const updated = next.map((i) =>
-            i.id === temp.id
-              ? {
-                  ...i,
-                  id: created.data.id,
-                  documentId: created.data.documentId,
-                }
-              : i,
-          );
-          setTasks(updated);
-          saveLocalTasks(updated);
-        }
+      if (!res.ok) {
+        const detail = await readErrorDetail(res);
+        setStatusNote(
+          `Отметка сохранена локально, но сервер вернул ${detail}`,
+        );
       } else {
-        const errJson = await res.json().catch(() => null);
-        console.error("Ошибка сохранения Task в Strapi:", res.status, errJson);
+        setStatusNote(null);
       }
     } catch (err) {
-      console.error("Сетевая ошибка сохранения Task:", err);
-    } finally {
-      setIsAddingTask(false);
+      setStatusNote(
+        `Отметка сохранена локально (${formatErrorMessage(err, "нет сети")})`,
+      );
     }
   };
 
-  const handleToggleTask = async (task: TaskItem) => {
-    const nextCompleted = !task.completed;
-    const next = tasks.map((i) =>
-      i.id === task.id ? { ...i, completed: nextCompleted } : i,
-    );
-    setTasks(next);
-    saveLocalTasks(next);
-    await toggleCalendarEventCompleted(task.calendarId, nextCompleted);
-
-    const id = task.documentId ?? task.id;
-    if (String(id).startsWith("task-local-") || String(id).startsWith("local-"))
-      return;
-    try {
-      await fetch(`${API_URL}/api/tasks/${id}`, {
-        method: "PUT",
-        headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
-      });
-    } catch {}
-  };
-
-  const handleDeleteTask = async (task: TaskItem) => {
-    const next = tasks.filter((i) => i.id !== task.id);
-    setTasks(next);
-    saveLocalTasks(next);
-    await deleteCalendarEventById(task.calendarId);
-
-    const id = task.documentId ?? task.id;
-    if (String(id).startsWith("task-local-") || String(id).startsWith("local-"))
-      return;
-    try {
-      await fetch(`${API_URL}/api/tasks/${id}`, {
-        method: "DELETE",
-        headers: getStrapiAuthHeaders(false),
-      });
-    } catch {}
-  };
-
-  const handleAddDaily = async (e: React.FormEvent) => {
+  const handleAddHabit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = dailyTitle.trim();
-    if (!trimmed || isAddingDaily) return;
-    setIsAddingDaily(true);
+    const trimmed = newHabitTitle.trim();
+    if (!trimmed) return;
 
-    const calendarId = await createOrUpdateCalendarEvent({
-      title: trimmed,
-      date: todayIso,
-      time: "12:00",
-      category: "Ежедневно",
-      completed: false,
-    });
-
-    const tempId = `daily-local-${Date.now()}`;
-    const temp: DailyTaskItem = {
+    const tempId = `local-${todayParts.dateKey}-${Date.now()}`;
+    const optimisticHabit: Habit = {
       id: tempId,
-      calendarId,
       title: trimmed,
-      day: today.day,
-      month: today.month,
-      year: today.year,
       completed: false,
+      day: todayParts.day,
+      month: todayParts.month,
+      year: todayParts.year,
+      order: todayHabits.length,
     };
-    const next = [temp, ...dailyTasks];
-    setDailyTasks(next);
-    saveLocalDaily(next);
-    setDailyTitle("");
+
+    setNewHabitTitle("");
+    setState((prev) => ({
+      ...prev,
+      habits: [...prev.habits, optimisticHabit],
+    }));
 
     try {
       const res = await fetch(`${API_URL}/api/daily-tasks`, {
@@ -512,86 +568,56 @@ function IndexPage() {
         headers: getStrapiAuthHeaders(true),
         body: JSON.stringify({
           data: {
-            title: temp.title,
-            day: temp.day,
-            month: temp.month,
-            year: temp.year,
+            title: trimmed,
+            day: todayParts.day,
+            month: todayParts.month,
+            year: todayParts.year,
             completed: false,
           },
         }),
       });
-      const body = await res.json().catch(() => null);
-      if (res.ok && body?.data) {
-        const created = body.data;
-        const createdAttrs = created.attributes ?? created;
-        const updated = next.map((i) =>
-          i.id === tempId
-            ? {
-                ...i,
-                id: created.id ?? tempId,
-                documentId: created.documentId ?? createdAttrs.documentId,
-              }
-            : i,
+      if (!res.ok) {
+        const detail = await readErrorDetail(res);
+        setStatusNote(
+          `Задача добавлена локально, но сервер вернул ${detail}`,
         );
-        setDailyTasks(updated);
-        saveLocalDaily(updated);
-        setStatusNote("Ежедневная задача сохранена в Strapi");
-      } else {
-        const errText = body?.error?.message || `HTTP ${res.status}`;
-        console.error("Ошибка создания daily-task:", res.status, body);
-        setStatusNote(`daily-tasks не сохранилось в Strapi: ${errText}`);
+        return;
       }
+      const body = await res.json();
+      const created = body?.data;
+      if (created) {
+        const attrs = created.attributes ?? created;
+        setState((prev) => ({
+          ...prev,
+          habits: prev.habits.map((h) =>
+            h.id === tempId
+              ? {
+                  ...h,
+                  id: created.id ?? h.id,
+                  documentId: created.documentId ?? attrs.documentId,
+                }
+              : h,
+          ),
+        }));
+      }
+      setStatusNote(null);
     } catch (err) {
-      console.error("Сетевая ошибка daily-task:", err);
-      setStatusNote("Нет связи со Strapi — сохранено только локально");
-    } finally {
-      setIsAddingDaily(false);
+      setStatusNote(
+        `Задача добавлена локально (${formatErrorMessage(err, "нет сети")})`,
+      );
     }
   };
 
-  const handleToggleDaily = async (item: DailyTaskItem) => {
-    const nextCompleted = !item.completed;
-    const next = dailyTasks.map((i) =>
-      i.id === item.id ? { ...i, completed: nextCompleted } : i,
-    );
-    setDailyTasks(next);
-    saveLocalDaily(next);
-    await toggleCalendarEventCompleted(item.calendarId, nextCompleted);
+  const handleDeleteHabit = async (habit: Habit) => {
+    const previousHabits = stateRef.current.habits;
 
-    const id = item.documentId ?? item.id;
-    if (
-      !id ||
-      String(id).startsWith("daily-local-") ||
-      String(id).startsWith("local-")
-    )
-      return;
-    try {
-      const res = await fetch(`${API_URL}/api/daily-tasks/${id}`, {
-        method: "PUT",
-        headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        setStatusNote(
-          `Ошибка обновления daily-task: ${body?.error?.message || res.status}`,
-        );
-      }
-    } catch {}
-  };
+    setState((prev) => ({
+      ...prev,
+      habits: prev.habits.filter((h) => h.id !== habit.id),
+    }));
 
-  const handleDeleteDaily = async (item: DailyTaskItem) => {
-    const next = dailyTasks.filter((i) => i.id !== item.id);
-    setDailyTasks(next);
-    saveLocalDaily(next);
-    await deleteCalendarEventById(item.calendarId);
-
-    const targetId = item.documentId ?? item.id;
-    if (
-      !targetId ||
-      String(targetId).startsWith("daily-local-") ||
-      String(targetId).startsWith("local-")
-    ) {
+    const targetId = habit.documentId || habit.id;
+    if (!targetId || String(targetId).startsWith("local-")) {
       return;
     }
 
@@ -600,523 +626,313 @@ function IndexPage() {
         method: "DELETE",
         headers: getStrapiAuthHeaders(false),
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        console.error("Ошибка удаления daily-task:", res.status, body);
+      if (!res.ok && res.status !== 404) {
+        const detail = await readErrorDetail(res);
+        setState((prev) => ({
+          ...prev,
+          habits: previousHabits,
+        }));
         setStatusNote(
-          `Не удалось удалить в Strapi: ${body?.error?.message || res.status}`,
+          `Не удалось удалить задачу на сервере (${detail})`,
         );
+      } else {
+        setStatusNote(null);
       }
     } catch (err) {
-      console.error("Сетевая ошибка при удалении daily-task:", err);
+      setState((prev) => ({
+        ...prev,
+        habits: previousHabits,
+      }));
+      setStatusNote(
+        `Ошибка удаления задачи (${formatErrorMessage(err, "нет сети")})`,
+      );
     }
   };
 
-  const handleToggleHw = async (hw: HomeworkItem) => {
-    const nextCompleted = !hw.completed;
-    const next = homeworks.map((i) =>
-      i.id === hw.id ? { ...i, completed: nextCompleted } : i,
+  const handleSaveStartDate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseIsoDateLocal(startDateInput);
+    if (!parsed) {
+      setStatusNote("Введите дату в формате ГГГГ-ММ-ДД");
+      return;
+    }
+    const nextStreak = calculateStreakFromStart(startDateInput);
+    setState((prev) => ({
+      ...prev,
+      startDate: startDateInput,
+      streakDays: nextStreak,
+    }));
+    setIsEditingStartDate(false);
+    setStatusNote(null);
+  };
+
+  const handleCloseDay = async () => {
+    if (isClosingDay) return;
+    setIsClosingDay(true);
+
+    const now = new Date();
+    const { dateKey } = getDateParts(now);
+    const doneNow = todayHabits.filter((h) => h.completed).length;
+    const totalNow = todayHabits.length;
+
+    const hadYesterdayClosure = state.closures.some(
+      (c) => c.dateKey === getPreviousDateKey(dateKey),
     );
-    setHomeworks(next);
-    saveLocalHw(next);
-    await toggleCalendarEventCompleted(hw.calendarId, nextCompleted);
+    const alreadyClosedToday = state.closures.some(
+      (c) => c.dateKey === dateKey,
+    );
 
-    const id = hw.documentId ?? hw.id;
-    if (String(id).startsWith("hw-local-") || String(id).startsWith("local-"))
-      return;
-    try {
-      await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
-        method: "PUT",
-        headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
-      });
-    } catch {}
-  };
+    let nextStreak = state.streakDays;
+    if (!alreadyClosedToday) {
+      nextStreak = hadYesterdayClosure
+        ? Math.max(state.streakDays + 1, calculateStreakFromStart(state.startDate, now))
+        : Math.max(1, calculateStreakFromStart(state.startDate, now));
+    }
 
-  const handleDeleteHw = async (hw: HomeworkItem) => {
-    const next = homeworks.filter((i) => i.id !== hw.id);
-    setHomeworks(next);
-    saveLocalHw(next);
-    await deleteCalendarEventById(hw.calendarId);
-
-    const id = hw.documentId ?? hw.id;
-    if (String(id).startsWith("hw-local-") || String(id).startsWith("local-"))
-      return;
-    try {
-      await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
-        method: "DELETE",
-        headers: getStrapiAuthHeaders(false),
-      });
-    } catch {}
-  };
-
-  const handleRelapseReset = () => {
-    const entry = {
-      date: new Date().toLocaleDateString("ru-RU"),
-      reason: relapseReason.trim() || "Срыв режима",
+    const closureEntry: DayClosure = {
+      dateKey,
+      closedAt: now.toISOString(),
+      habitsCount: doneNow,
+      totalHabits: totalNow,
+      streakDays: nextStreak,
     };
-    const nextRelapses = [entry, ...relapses].slice(0, 5);
-    setRelapses(nextRelapses);
-    setStreakStartIso(todayIso);
-    setClosedDays([]);
-    setRelapseReason("");
-    localStorage.setItem(STORAGE_STREAK_KEY, todayIso);
-    localStorage.setItem(STORAGE_RELAPSES_KEY, JSON.stringify(nextRelapses));
-    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify([]));
-  };
 
-  const q = searchQuery.trim().toLowerCase();
+    const nextClosures = [
+      ...state.closures.filter((c) => c.dateKey !== dateKey),
+      closureEntry,
+    ];
 
-  const filteredHw = useMemo(() => {
-    const unique = homeworks.filter(
-      (item, idx, arr) =>
-        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
-    );
-    if (!q) return unique;
-    return unique.filter(
-      (hw) =>
-        hw.subject.toLowerCase().includes(q) ||
-        hw.task.toLowerCase().includes(q) ||
-        hw.date.toLowerCase().includes(q),
-    );
-  }, [homeworks, q]);
+    const resultMessage = `День ${dateKey} закрыт: выполнено ${doneNow} из ${totalNow} задач. Серия: ${nextStreak} дн.`;
 
-  const filteredTasks = useMemo(() => {
-    const unique = tasks.filter(
-      (item, idx, arr) =>
-        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
-    );
-    if (!q) return unique;
-    return unique.filter(
-      (t) =>
-        (t.name || "").toLowerCase().includes(q) ||
-        (t.description || "").toLowerCase().includes(q) ||
-        formatTaskDate(t.day, t.month, t.year).includes(q) ||
-        (t.time || "").toLowerCase().includes(q),
-    );
-  }, [tasks, q]);
+    setState((prev) => ({
+      ...prev,
+      closures: nextClosures,
+      streakDays: nextStreak,
+      lastClosureResult: {
+        dateKey,
+        message: resultMessage,
+        isSuccess: true,
+      },
+    }));
 
-  const todayDaily = useMemo(
-    () =>
-      dailyTasks.filter(
-        (i) =>
-          i.day === today.day &&
-          i.month === today.month &&
-          i.year === today.year,
-      ),
-    [dailyTasks, today],
-  );
-
-  const completedDailyCount = useMemo(
-    () => todayDaily.filter((i) => i.completed).length,
-    [todayDaily],
-  );
-
-  const isDayReadyToClose =
-    hasTodayPhoto &&
-    (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
-
-  const isTodayClosed = closedDays.includes(todayIso);
-
-  const handleCloseToday = () => {
-    if (!isDayReadyToClose || isTodayClosed) return;
-    const nextClosed = [todayIso, ...closedDays];
-    setClosedDays(nextClosed);
-    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify(nextClosed));
+    try {
+      await fetch(`${API_URL}/api/day-closures`, {
+        method: "POST",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({
+          data: {
+            dateKey,
+            closedAt: closureEntry.closedAt,
+            habitsCount: doneNow,
+            totalHabits: totalNow,
+            streakDays: nextStreak,
+          },
+        }),
+      });
+    } catch {
+      // локальное закрытие дня уже сохранено
+    } finally {
+      setIsClosingDay(false);
+    }
   };
 
   return (
-    <>
-      <style>{`
-        @keyframes popCheck {
-          0% { transform: scale(0.4); opacity: 0; }
-          70% { transform: scale(1.2); opacity: 1; }
-          100% { transform: scale(1); opacity: 1; }
-        }
-        .animate-check-pop { animation: popCheck 0.25s ease-out forwards; }
-      `}</style>
-
-      <div className="min-h-screen bg-black text-white pb-24 relative font-sans select-none overflow-x-hidden">
-        <div
-          className="fixed inset-0 pointer-events-none opacity-20"
-          style={{
-            backgroundImage: `repeating-linear-gradient(45deg, #dc2626 0, #dc2626 2px, transparent 0, transparent 12px)`,
-          }}
-        />
-        <div className="fixed -top-24 -left-24 w-96 h-96 bg-red-600/30 rounded-full blur-3xl pointer-events-none" />
-
-        <Header />
-
-        <div className="relative z-10 max-w-2xl mx-auto px-2.5 sm:px-4 pt-4 sm:pt-10 space-y-3 sm:space-y-6">
-          <div className="text-center space-y-0.5">
-            <h1 className="text-lg sm:text-4xl font-black tracking-tight text-red-500">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
+        <header className="flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
+              Чистый режим · Хаб дня
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
               Главная страница
             </h1>
-            <p className="text-[10px] sm:text-xs text-zinc-400">{statusNote}</p>
+            <p className="mt-1 text-sm text-zinc-400">
+              {formatDateRu(todayParts.dateKey)} · Выполнено {completedCount} из{" "}
+              {todayHabits.length}
+              {isSyncing ? " · синхронизация..." : ""}
+            </p>
+            {statusNote && (
+              <p className="mt-2 text-xs text-amber-300/90">{statusNote}</p>
+            )}
           </div>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
-                  Чистый режим · Старт {streakStartIso}
-                </p>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <p className="text-lg sm:text-3xl font-black text-emerald-400">
-                    День {cleanDays}
-                  </p>
-                  <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300">
-                    Задачи: {completedDailyCount}/{todayDaily.length} · Фото:{" "}
-                    {hasTodayPhoto ? "есть" : "нет"}
-                  </span>
-                </div>
-              </div>
+          <div className="flex flex-col items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 sm:items-end">
+            <span className="text-xs uppercase tracking-wider text-emerald-300/80">
+              Серия чистого режима
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-extrabold text-emerald-400">
+                {state.streakDays}
+              </span>
+              <span className="text-sm text-emerald-200/80">дн.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStartDateInput(state.startDate);
+                setIsEditingStartDate((v) => !v);
+              }}
+              className="text-xs text-zinc-400 underline decoration-zinc-600 underline-offset-4 hover:text-zinc-200"
+            >
+              Старт: {state.startDate}
+            </button>
+          </div>
+        </header>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCloseToday}
-                  disabled={!isDayReadyToClose || isTodayClosed}
-                  className={`inline-flex items-center gap-1 rounded-lg sm:rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold transition ${
-                    isTodayClosed
-                      ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
-                      : isDayReadyToClose
-                        ? "bg-emerald-500 text-black hover:bg-emerald-400 active:scale-95"
-                        : "border border-zinc-800 bg-zinc-900 text-zinc-500 cursor-not-allowed"
-                  }`}
-                >
-                  <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  {isTodayClosed ? "День закрыт" : "Закрыть день"}
-                </button>
+        {isEditingStartDate && (
+          <form
+            onSubmit={handleSaveStartDate}
+            className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4"
+          >
+            <label className="text-sm text-zinc-300" htmlFor="start-date-input">
+              Дата начала режима:
+            </label>
+            <input
+              id="start-date-input"
+              type="date"
+              value={startDateInput}
+              onChange={(e) => setStartDateInput(e.target.value)}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400"
+            >
+              Сохранить дату
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsEditingStartDate(false)}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800"
+            >
+              Отмена
+            </button>
+          </form>
+        )}
 
-                <button
-                  type="button"
-                  onClick={handleRelapseReset}
-                  className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
-                >
-                  <RotateCcw className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
-                  Сбросить
-                </button>
-              </div>
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Ежедневные задачи
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Отмечайте выполненные пункты в течение дня и закрывайте итог
+                вечером
+              </p>
             </div>
 
+            <button
+              type="button"
+              onClick={handleCloseDay}
+              disabled={isClosingDay}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                isTodayClosed
+                  ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                  : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+              } disabled:opacity-50`}
+            >
+              {isClosingDay
+                ? "Закрытие..."
+                : isTodayClosed
+                  ? "День закрыт (обновить итог)"
+                  : "Закрыть день"}
+            </button>
+          </div>
+
+          {state.lastClosureResult && (
+            <div
+              className={`rounded-xl border px-4 py-3 text-sm ${
+                state.lastClosureResult.isSuccess
+                  ? "border-emerald-500/30 bg-emerald-950/30 text-emerald-200"
+                  : "border-amber-500/30 bg-amber-950/30 text-amber-200"
+              }`}
+            >
+              {state.lastClosureResult.message}
+            </div>
+          )}
+
+          <form onSubmit={handleAddHabit} className="flex gap-2">
             <input
               type="text"
-              value={relapseReason}
-              onChange={(e) => setRelapseReason(e.target.value)}
-              placeholder="Причина срыва (если сбрасываешь счётчик)..."
-              className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black/80 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+              value={newHabitTitle}
+              onChange={(e) => setNewHabitTitle(e.target.value)}
+              placeholder="Новая задача на сегодня..."
+              className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
             />
+            <button
+              type="submit"
+              className="rounded-xl bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-white"
+            >
+              Добавить
+            </button>
+          </form>
 
-            {relapses.length > 0 && (
-              <div className="space-y-0.5 text-[10px] sm:text-xs text-zinc-400">
-                {relapses.map((item, idx) => (
-                  <div key={`${item.date}-${idx}`} className="truncate">
-                    {item.date}: {item.reason}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="pt-2.5 border-t border-zinc-800/90 space-y-2 sm:space-y-3">
-              <p className="text-[11px] sm:text-sm font-bold text-emerald-400">
-                Ежедневные задачи
-              </p>
-
-              <form onSubmit={handleAddDaily} className="flex gap-1.5 sm:gap-2">
-                <input
-                  type="text"
-                  value={dailyTitle}
-                  onChange={(e) => setDailyTitle(e.target.value)}
-                  placeholder="Например: Читать 3 стр / 30 отжиманий..."
-                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
-                />
+          <ul className="space-y-2.5">
+            {todayHabits.map((habit) => (
+              <li
+                key={habit.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 px-4 py-3"
+              >
                 <button
-                  type="submit"
-                  disabled={isAddingDaily}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg sm:rounded-xl bg-emerald-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-black hover:bg-emerald-500 active:scale-95 transition shrink-0"
+                  type="button"
+                  onClick={() => handleToggleHabit(habit)}
+                  className="flex flex-1 items-center gap-3 text-left"
                 >
-                  <Plus className="w-3 h-3 sm:w-4 sm:h-4" />
-                  <span>Создать</span>
-                </button>
-              </form>
-
-              {todayDaily.length === 0 ? (
-                <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
-                  Ежедневных задач пока нет.
-                </p>
-              ) : (
-                <div className="space-y-1.5 sm:space-y-2">
-                  {todayDaily.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 px-2.5 sm:px-3.5 py-1.5 sm:py-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDaily(item)}
-                        className="flex items-center gap-2 sm:gap-3 text-left flex-1 min-w-0"
-                      >
-                        <span
-                          className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 transition ${
-                            item.completed
-                              ? "bg-emerald-500 border-emerald-400 text-black"
-                              : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
-                          }`}
-                        >
-                          {item.completed && (
-                            <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
-                          )}
-                        </span>
-                        <span
-                          className={`text-[11px] sm:text-sm wrap-break-word ${
-                            item.completed
-                              ? "line-through text-emerald-400/80"
-                              : "text-white"
-                          }`}
-                        >
-                          {item.title}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDaily(item)}
-                        aria-label="Удалить ежедневную задачу"
-                        className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg hover:bg-zinc-900 shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <DailyProgressPhotos
-              todayIso={todayIso}
-              currentDayNumber={cleanDays}
-              onTodayPhotoChange={setHasTodayPhoto}
-            />
-          </section>
-
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
-            <form onSubmit={handleAddTask} className="space-y-1.5 sm:space-y-2">
-              <div className="flex gap-1.5 sm:gap-2">
-                <input
-                  type="text"
-                  value={taskName}
-                  onChange={(e) => setTaskName(e.target.value)}
-                  placeholder="Добавьте название..."
-                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
-                />
-                <button
-                  type="submit"
-                  disabled={isAddingTask}
-                  aria-label="Добавить задачу или событие"
-                  className="inline-flex items-center justify-center rounded-lg sm:rounded-xl bg-red-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-white hover:bg-red-500 active:scale-95 transition shrink-0 shadow-md shadow-red-600/30"
-                >
-                  <Plus className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
-                </button>
-              </div>
-
-              <input
-                type="text"
-                value={taskDescription}
-                onChange={(e) => setTaskDescription(e.target.value)}
-                placeholder="Добавьте описание..."
-                className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
-              />
-
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                <input
-                  type="date"
-                  value={taskDateIso}
-                  onChange={(e) => setTaskDateIso(e.target.value)}
-                  aria-label="Дата"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
-                />
-
-                <input
-                  type="time"
-                  value={taskTime}
-                  onChange={(e) => setTaskTime(e.target.value)}
-                  aria-label="Время"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
-                />
-              </div>
-            </form>
-
-            {filteredTasks.length === 0 ? (
-              <p className="text-[11px] sm:text-sm text-zinc-500 py-2 text-center">
-                Задач пока нет.
-              </p>
-            ) : (
-              <div className="space-y-1.5 sm:space-y-2">
-                {filteredTasks.map((task) => {
-                  const formattedDate = formatTaskDate(
-                    task.day,
-                    task.month,
-                    task.year,
-                  );
-                  return (
-                    <div
-                      key={task.id}
-                      className="rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2"
-                    >
-                      <div className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleTask(task)}
-                          className="flex items-start sm:items-center gap-2 sm:gap-2.5 text-left flex-1 min-w-0"
-                        >
-                          <span
-                            className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
-                              task.completed
-                                ? "bg-emerald-500 border-emerald-400 text-black"
-                                : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
-                            }`}
-                          >
-                            {task.completed && (
-                              <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <p
-                              className={`text-[11px] sm:text-sm font-semibold wrap-break-word ${
-                                task.completed
-                                  ? "line-through text-emerald-400/80"
-                                  : "text-white"
-                              }`}
-                            >
-                              {task.name}
-                            </p>
-                            {task.description && (
-                              <p
-                                className={`text-[10px] sm:text-xs wrap-break-word mt-0.5 ${
-                                  task.completed
-                                    ? "line-through text-emerald-400/60"
-                                    : "text-zinc-400"
-                                }`}
-                              >
-                                {task.description}
-                              </p>
-                            )}
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task)}
-                          aria-label="Удалить"
-                          className="sm:hidden text-zinc-500 hover:text-red-400 transition p-0.5 rounded-lg hover:bg-zinc-900 shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between sm:justify-end gap-1 pl-6 sm:pl-0 flex-wrap">
-                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                          {formattedDate && (
-                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
-                              <Calendar className="w-2 h-2 sm:w-3 sm:h-3 text-zinc-400" />
-                              {formattedDate}
-                            </span>
-                          )}
-                          {task.time && (
-                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-red-400 border border-zinc-800 shrink-0 font-mono">
-                              <Clock className="w-2 h-2 sm:w-3 sm:h-3 text-red-500" />
-                              {task.time}
-                            </span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task)}
-                          aria-label="Удалить"
-                          className="hidden sm:inline-flex text-zinc-500 hover:text-red-400 transition p-1.5 rounded-lg hover:bg-zinc-900 shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2 sm:space-y-3 shadow-xl backdrop-blur-md">
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-bold text-red-400">
-              <BookOpen className="w-3 h-3 sm:w-4 sm:h-4" />
-              <span>Домашнее задание</span>
-            </div>
-
-            {filteredHw.length === 0 ? (
-              <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
-                Домашних заданий пока нет.
-              </p>
-            ) : (
-              <div className="space-y-1.5 sm:space-y-2">
-                {filteredHw.map((hw) => (
-                  <div
-                    key={hw.id}
-                    className="flex items-start sm:items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3"
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-xs font-bold transition ${
+                      habit.completed
+                        ? "border-emerald-400 bg-emerald-400 text-zinc-950"
+                        : "border-zinc-600 bg-transparent text-transparent"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleHw(hw)}
-                      className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1 text-left"
-                    >
-                      <span
-                        className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
-                          hw.completed
-                            ? "bg-emerald-500 border-emerald-400 text-black"
-                            : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
-                        }`}
-                      >
-                        {hw.completed && (
-                          <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[10px] sm:text-xs font-semibold text-red-400">
-                          {hw.subject}
-                        </p>
-                        <p
-                          className={`text-[11px] sm:text-sm wrap-break-word ${
-                            hw.completed
-                              ? "line-through text-emerald-400/80"
-                              : "text-white"
-                          }`}
-                        >
-                          {hw.task}
-                        </p>
-                      </div>
-                    </button>
+                    ✓
+                  </span>
+                  <span
+                    className={`text-sm ${
+                      habit.completed
+                        ? "text-zinc-400 line-through"
+                        : "text-zinc-100"
+                    }`}
+                  >
+                    {habit.title}
+                  </span>
+                </button>
 
-                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                      {hw.date && (
-                        <span className="text-[9px] sm:text-xs px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
-                          {hw.date}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHw(hw)}
-                        aria-label="Удалить домашнее задание"
-                        className="text-zinc-500 hover:text-red-400 transition p-0.5 sm:p-1 rounded-lg hover:bg-zinc-900 shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteHabit(habit)}
+                  aria-label={`Удалить ${habit.title}`}
+                  className="rounded-lg px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                >
+                  Удалить
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Фото прогресса
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Ежедневная фиксация формы и сравнение «До / После»
+                {hasTodayPhoto ? " · фото за сегодня добавлено" : ""}
+              </p>
+            </div>
+          </div>
+
+          <DailyProgressPhotos
+            todayIso={todayParts.dateKey}
+            currentDayNumber={state.streakDays}
+            onTodayPhotoChange={setHasTodayPhoto}
+          />
+        </section>
       </div>
-    </>
+    </main>
   );
 }
