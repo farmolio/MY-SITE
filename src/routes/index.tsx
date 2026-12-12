@@ -107,6 +107,7 @@ function pluralDayWord(days: number): string {
 }
 
 function IndexPage() {
+  const authed = isUserAuthenticated();
   const [todayIso, setTodayIso] = useState(() => getTodayIso());
 
   const today = useMemo(() => {
@@ -252,19 +253,18 @@ function IndexPage() {
 
     try {
       const headers = getStrapiAuthHeaders(true);
-      const ts = Date.now();
       const [hwResult, tasksRes, dailyRes, closuresRes] = await Promise.all([
-        fetchHomeworkCollection(`_ts=${ts}`),
-        fetch(`${API_URL}/api/tasks?pagination[pageSize]=100&_ts=${ts}`, {
+        fetchHomeworkCollection("pagination[pageSize]=100"),
+        fetch(`${API_URL}/api/tasks?pagination[pageSize]=100`, {
           headers,
           cache: "no-store",
         }),
-        fetch(`${API_URL}/api/daily-tasks?pagination[pageSize]=100&_ts=${ts}`, {
+        fetch(`${API_URL}/api/daily-tasks?pagination[pageSize]=100`, {
           headers,
           cache: "no-store",
         }),
         fetch(
-          `${API_URL}/api/day-closures?sort[0]=createdAt:desc&pagination[limit]=10&_ts=${ts}`,
+          `${API_URL}/api/day-closures?sort[0]=createdAt:desc&pagination[limit]=10`,
           {
             headers,
             cache: "no-store",
@@ -479,7 +479,76 @@ function IndexPage() {
     }
   }, [rolloverDaily]);
 
-  if (!isUserAuthenticated()) {
+  useEffect(() => {
+    if (!authed) return;
+    loadAllData();
+
+    const handleRefresh = () => {
+      if (document.visibilityState === "visible") {
+        loadAllData();
+      }
+    };
+
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleRefresh);
+    };
+  }, [authed, loadAllData]);
+
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredHw = useMemo(() => {
+    const unique = homeworks.filter(
+      (item, idx, arr) =>
+        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
+    );
+    if (!q) return unique;
+    return unique.filter(
+      (hw) =>
+        hw.subject.toLowerCase().includes(q) ||
+        hw.task.toLowerCase().includes(q) ||
+        hw.date.toLowerCase().includes(q),
+    );
+  }, [homeworks, q]);
+
+  const filteredTasks = useMemo(() => {
+    const unique = tasks.filter(
+      (item, idx, arr) =>
+        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
+    );
+    if (!q) return unique;
+    return unique.filter(
+      (t) =>
+        (t.name || "").toLowerCase().includes(q) ||
+        (t.description || "").toLowerCase().includes(q) ||
+        formatTaskDate(t.day, t.month, t.year).includes(q) ||
+        (t.time || "").toLowerCase().includes(q),
+    );
+  }, [tasks, q]);
+
+  const todayDaily = useMemo(
+    () =>
+      dailyTasks.filter(
+        (i) =>
+          i.day === today.day &&
+          i.month === today.month &&
+          i.year === today.year,
+      ),
+    [dailyTasks, today],
+  );
+
+  const completedDailyCount = useMemo(
+    () => todayDaily.filter((i) => i.completed).length,
+    [todayDaily],
+  );
+
+  const isDayReadyToClose =
+    hasTodayPhoto &&
+    (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
+
+  if (!authed) {
     return (
       <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
         <Header />
@@ -498,23 +567,6 @@ function IndexPage() {
       </div>
     );
   }
-
-  useEffect(() => {
-    loadAllData();
-
-    const handleRefresh = () => {
-      if (document.visibilityState === "visible") {
-        loadAllData();
-      }
-    };
-
-    window.addEventListener("focus", handleRefresh);
-    document.addEventListener("visibilitychange", handleRefresh);
-    return () => {
-      window.removeEventListener("focus", handleRefresh);
-      document.removeEventListener("visibilitychange", handleRefresh);
-    };
-  }, [loadAllData]);
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -817,57 +869,6 @@ function IndexPage() {
       });
     } catch {}
   };
-
-  const q = searchQuery.trim().toLowerCase();
-
-  const filteredHw = useMemo(() => {
-    const unique = homeworks.filter(
-      (item, idx, arr) =>
-        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
-    );
-    if (!q) return unique;
-    return unique.filter(
-      (hw) =>
-        hw.subject.toLowerCase().includes(q) ||
-        hw.task.toLowerCase().includes(q) ||
-        hw.date.toLowerCase().includes(q),
-    );
-  }, [homeworks, q]);
-
-  const filteredTasks = useMemo(() => {
-    const unique = tasks.filter(
-      (item, idx, arr) =>
-        arr.findIndex((o) => String(o.id) === String(item.id)) === idx,
-    );
-    if (!q) return unique;
-    return unique.filter(
-      (t) =>
-        (t.name || "").toLowerCase().includes(q) ||
-        (t.description || "").toLowerCase().includes(q) ||
-        formatTaskDate(t.day, t.month, t.year).includes(q) ||
-        (t.time || "").toLowerCase().includes(q),
-    );
-  }, [tasks, q]);
-
-  const todayDaily = useMemo(
-    () =>
-      dailyTasks.filter(
-        (i) =>
-          i.day === today.day &&
-          i.month === today.month &&
-          i.year === today.year,
-      ),
-    [dailyTasks, today],
-  );
-
-  const completedDailyCount = useMemo(
-    () => todayDaily.filter((i) => i.completed).length,
-    [todayDaily],
-  );
-
-  const isDayReadyToClose =
-    hasTodayPhoto &&
-    (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
 
   const handleCloseToday = async () => {
     if (!isDayReadyToClose || isTodayClosed) return;
