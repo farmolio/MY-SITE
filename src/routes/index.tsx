@@ -364,19 +364,27 @@ function IndexPage() {
         if (Array.isArray(json?.data)) {
           const mapped = json.data.map((item: any) => {
             const a = item.attributes ?? item;
+            const title = a.title ?? a.Title ?? "Без названия";
+            const day = Number(a.day ?? fd);
+            const month = Number(a.month ?? fm);
+            const year = Number(a.year ?? fy);
             const match = rolled.find(
               (d) =>
                 (item.documentId && d.documentId === item.documentId) ||
-                d.id === item.id,
+                String(d.id) === String(item.id) ||
+                (d.title === title &&
+                  d.day === day &&
+                  d.month === month &&
+                  d.year === year),
             );
             return {
               id: item.id,
               documentId: item.documentId,
               calendarId: match?.calendarId,
-              title: a.title ?? a.Title ?? "Без названия",
-              day: Number(a.day ?? match?.day ?? fd),
-              month: Number(a.month ?? match?.month ?? fm),
-              year: Number(a.year ?? match?.year ?? fy),
+              title,
+              day,
+              month,
+              year,
               completed: Boolean(a.completed),
             };
           });
@@ -895,8 +903,7 @@ function IndexPage() {
                       isPendingStreak ? "text-zinc-400" : "text-amber-400"
                     }`}
                   >
-                    {displayDays} {pluralDayWord(displayDays)} правильного
-                    режима
+                    {displayDays} {pluralDayWord(displayDays)} режима
                   </p>
                   <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300">
                     Задачи: {completedDailyCount}/{todayDaily.length} · Фото:{" "}
