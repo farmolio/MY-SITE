@@ -382,7 +382,7 @@ function IndexPage() {
       if (dailyRes.ok) {
         const json = await dailyRes.json();
         if (Array.isArray(json?.data)) {
-          const mapped = json.data.map((item: any) => {
+          const mapped: DailyTaskItem[] = json.data.map((item: any) => {
             const a = item.attributes ?? item;
             const docId = item.documentId ?? a.documentId;
             const title = a.title ?? a.Title ?? "Без названия";
@@ -410,13 +410,16 @@ function IndexPage() {
             };
           });
 
-          const deduped = mapped.filter((item, idx, arr) => {
-            const key = item.documentId || String(item.id);
-            return (
-              arr.findIndex((o) => (o.documentId || String(o.id)) === key) ===
-              idx
-            );
-          });
+          const deduped = mapped.filter(
+            (item: DailyTaskItem, idx: number, arr: DailyTaskItem[]) => {
+              const key = item.documentId || String(item.id);
+              return (
+                arr.findIndex(
+                  (o: DailyTaskItem) => (o.documentId || String(o.id)) === key,
+                ) === idx
+              );
+            },
+          );
 
           let final = rolloverDaily(
             deduped.length ? deduped : rolled,
