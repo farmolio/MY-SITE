@@ -264,7 +264,7 @@ function IndexPage() {
           cache: "no-store",
         }),
         fetch(
-          `${API_URL}/api/day-closures?sort[0]=dateKey:desc&pagination[limit]=10&_ts=${ts}`,
+          `${API_URL}/api/day-closures?sort[0]=createdAt:desc&pagination[limit]=10&_ts=${ts}`,
           {
             headers,
             cache: "no-store",
@@ -277,16 +277,35 @@ function IndexPage() {
 
       if (closuresRes?.ok) {
         const cJson = await closuresRes.json().catch(() => null);
-        if (Array.isArray(cJson?.data)) {
+        if (Array.isArray(cJson?.data) && cJson.data.length > 0) {
+          const latestAttrs = cJson.data[0]?.attributes ?? cJson.data[0] ?? {};
+          const remoteStart = normalizeStartIso(
+            latestAttrs.startDate || latestAttrs.streakStartIso || null,
+          );
+          if (remoteStart) {
+            setStreakStartIso(remoteStart);
+            localStorage.setItem(STORAGE_STREAK_KEY, remoteStart);
+          }
+
           const remoteClosed = cJson.data
             .map((item: any) => {
               const a = item?.attributes ?? item ?? {};
               return String(a.dateKey || "").slice(0, 10);
             })
             .filter(Boolean);
+
           if (remoteClosed.includes(freshIso)) {
             setClosedDays((prev) => {
               const next = Array.from(new Set([freshIso, ...prev]));
+              localStorage.setItem(
+                STORAGE_CLOSED_DAYS_KEY,
+                JSON.stringify(next),
+              );
+              return next;
+            });
+          } else if (latestAttrs.resetToday && String(latestAttrs.dateKey || "").slice(0, 10) === freshIso) {
+            setClosedDays((prev) => {
+              const next = prev.filter((d) => d !== freshIso);
               localStorage.setItem(
                 STORAGE_CLOSED_DAYS_KEY,
                 JSON.stringify(next),
@@ -745,10 +764,11 @@ function IndexPage() {
     } catch {}
   };
 
-  const handleRelapseReset = () => {
+  const handleRelapseReset = async () => {
+    const reason = relapseReason.trim() || "Срыв режима";
     const entry = {
       date: new Date().toLocaleDateString("ru-RU"),
-      reason: relapseReason.trim() || "Срыв режима",
+      reason,
     };
     const nextRelapses = [entry, ...relapses].slice(0, 5);
     setRelapses(nextRelapses);
@@ -758,6 +778,24 @@ function IndexPage() {
     localStorage.setItem(STORAGE_STREAK_KEY, todayIso);
     localStorage.setItem(STORAGE_RELAPSES_KEY, JSON.stringify(nextRelapses));
     localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify([]));
+
+    try {
+      await fetch(`${API_URL}/api/day-closures`, {
+        method: "POST",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({
+          data: {
+            dateKey: todayIso,
+            startDate: todayIso,
+            streakStartIso: todayIso,
+            closedAt: new Date().toISOString(),
+            resetToday: true,
+            reason,
+            streakDays: 0,
+          },
+        }),
+      });
+    } catch {}
   };
 
   const q = searchQuery.trim().toLowerCase();
@@ -824,7 +862,10 @@ function IndexPage() {
         body: JSON.stringify({
           data: {
             dateKey: todayIso,
+            startDate: streakStartIso,
+            streakStartIso,
             closedAt: new Date().toISOString(),
+            resetToday: false,
             habitsCount: completedDailyCount,
             totalHabits: todayDaily.length,
             streakDays: displayDays + 1,
@@ -862,7 +903,7 @@ function IndexPage() {
 
         <Header />
 
-        <div className="relative z-10 max-w-2xl mx-auto px-2.5 sm:px-4 pt-4 sm:pt-10 space-y-3 sm:space-y-6">
+        <div className="relative z-10 max-w-2xl mx-auto px-2.5 sm:px-4 pt-3 sm:pt-10 space-y-3 sm:space-y-6">
           <div className="text-center space-y-0.5">
             <h1 className="text-lg sm:text-4xl font-black tracking-tight text-red-500">
               Главная страница
@@ -871,69 +912,72 @@ function IndexPage() {
           </div>
 
           <section
-            className={`rounded-xl sm:rounded-3xl border p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md transition ${
+            className={`rounded-xl sm:rounded-3xl border p-2.5 sm:p-5 space-y-2 sm:space-y-4 shadow-xl backdrop-blur-md transition ${
               isPendingStreak
                 ? "border-zinc-800 bg-zinc-950/90"
                 : "border-amber-500/30 bg-zinc-950/90"
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5 flex-wrap">
                 <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
-                  Чистый режим · Старт {streakStartIso}
+                  Режим · Старт {streakStartIso}
                 </p>
+                <span className="text-[9px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300 shrink-0">
+                  Задачи {completedDailyCount}/{todayDaily.length} · Фото{" "}
+                  {hasTodayPhoto ? "✓" : "—"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5 flex-wrap">
                 <div
                   key={`${displayDays}-${isPendingStreak}`}
-                  className="flex items-center gap-2 mt-0.5 animate-streak-pop"
+                  className="flex items-center gap-1.5 min-w-0 animate-streak-pop"
                 >
                   <span
-                    className={`inline-flex items-center justify-center w-7 h-7 sm:w-9 sm:h-9 rounded-full border ${
+                    className={`inline-flex items-center justify-center w-6 h-6 sm:w-9 sm:h-9 rounded-full border shrink-0 ${
                       isPendingStreak
                         ? "bg-zinc-900 border-zinc-700 text-zinc-400"
                         : "bg-amber-500/15 border-amber-400/40 text-amber-400"
                     }`}
                   >
-                    <Flame className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                    <Flame className="w-3.5 h-3.5 sm:w-5 sm:h-5 fill-current" />
                   </span>
                   <p
-                    className={`text-lg sm:text-3xl font-black ${
+                    className={`text-sm sm:text-2xl font-black leading-tight ${
                       isPendingStreak ? "text-zinc-400" : "text-amber-400"
                     }`}
                   >
                     {displayDays} {pluralDayWord(displayDays)} режима
                   </p>
-                  <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300">
-                    Задачи: {completedDailyCount}/{todayDaily.length} · Фото:{" "}
-                    {hasTodayPhoto ? "есть" : "нет"}
-                  </span>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCloseToday}
-                  disabled={!isDayReadyToClose || isTodayClosed}
-                  className={`inline-flex items-center gap-1 rounded-lg sm:rounded-xl px-2.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-bold transition ${
-                    isTodayClosed
-                      ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
-                      : isDayReadyToClose
-                        ? "bg-emerald-500 text-black hover:bg-emerald-400 active:scale-95"
-                        : "border border-zinc-800 bg-zinc-900 text-zinc-500 cursor-not-allowed"
-                  }`}
-                >
-                  <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  {isTodayClosed ? "День закрыт" : "Закрыть день"}
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCloseToday}
+                    disabled={!isDayReadyToClose || isTodayClosed}
+                    className={`inline-flex items-center gap-1 rounded-lg sm:rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold transition shrink-0 ${
+                      isTodayClosed
+                        ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
+                        : isDayReadyToClose
+                          ? "bg-emerald-500 text-black hover:bg-emerald-400 active:scale-95"
+                          : "border border-zinc-800 bg-zinc-900 text-zinc-500 cursor-not-allowed"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span>{isTodayClosed ? "Закрыт" : "Закрыть"}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleRelapseReset}
-                  className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
-                >
-                  <RotateCcw className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
-                  Сбросить
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleRelapseReset}
+                    className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span>Сбросить</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -955,7 +999,7 @@ function IndexPage() {
               </div>
             )}
 
-            <div className="pt-2.5 border-t border-zinc-800/90 space-y-2 sm:space-y-3">
+            <div className="pt-2 border-t border-zinc-800/90 space-y-2 sm:space-y-3">
               <p className="text-[11px] sm:text-sm font-bold text-emerald-400">
                 Ежедневные задачи
               </p>
@@ -1036,7 +1080,7 @@ function IndexPage() {
             />
           </section>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
+          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
             <form onSubmit={handleAddTask} className="space-y-1.5 sm:space-y-2">
               <div className="flex gap-1.5 sm:gap-2">
                 <input
@@ -1183,7 +1227,7 @@ function IndexPage() {
             )}
           </section>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2 sm:space-y-3 shadow-xl backdrop-blur-md">
+          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-2.5 sm:p-5 space-y-2 sm:space-y-3 shadow-xl backdrop-blur-md">
             <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-bold text-red-400">
               <BookOpen className="w-3 h-3 sm:w-4 sm:h-4" />
               <span>Домашнее задание</span>
