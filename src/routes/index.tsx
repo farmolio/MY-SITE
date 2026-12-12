@@ -251,7 +251,7 @@ function IndexPage() {
     }
 
     try {
-      const headers = getStrapiAuthHeaders(false);
+      const headers = getStrapiAuthHeaders(true);
       const ts = Date.now();
       const [hwResult, tasksRes, dailyRes, closuresRes] = await Promise.all([
         fetchHomeworkCollection(`_ts=${ts}`),
@@ -290,6 +290,7 @@ function IndexPage() {
           const remoteClosed = cJson.data
             .map((item: any) => {
               const a = item?.attributes ?? item ?? {};
+              if (a.resetToday) return null;
               return String(a.dateKey || "").slice(0, 10);
             })
             .filter(Boolean);
@@ -303,7 +304,10 @@ function IndexPage() {
               );
               return next;
             });
-          } else if (latestAttrs.resetToday && String(latestAttrs.dateKey || "").slice(0, 10) === freshIso) {
+          } else if (
+            latestAttrs.resetToday &&
+            String(latestAttrs.dateKey || "").slice(0, 10) === freshIso
+          ) {
             setClosedDays((prev) => {
               const next = prev.filter((d) => d !== freshIso);
               localStorage.setItem(
@@ -380,13 +384,14 @@ function IndexPage() {
         if (Array.isArray(json?.data)) {
           const mapped = json.data.map((item: any) => {
             const a = item.attributes ?? item;
+            const docId = item.documentId ?? a.documentId;
             const title = a.title ?? a.Title ?? "Без названия";
             const day = Number(a.day ?? fd);
             const month = Number(a.month ?? fm);
             const year = Number(a.year ?? fy);
             const match = rolled.find(
               (d) =>
-                (item.documentId && d.documentId === item.documentId) ||
+                (docId && d.documentId === docId) ||
                 String(d.id) === String(item.id) ||
                 (d.title === title &&
                   d.day === day &&
@@ -395,7 +400,7 @@ function IndexPage() {
             );
             return {
               id: item.id,
-              documentId: item.documentId,
+              documentId: docId,
               calendarId: match?.calendarId,
               title,
               day,
@@ -404,7 +409,19 @@ function IndexPage() {
               completed: Boolean(a.completed),
             };
           });
-          let final = rolloverDaily(mapped.length ? mapped : rolled, freshIso);
+
+          const deduped = mapped.filter((item, idx, arr) => {
+            const key = item.documentId || String(item.id);
+            return (
+              arr.findIndex((o) => (o.documentId || String(o.id)) === key) ===
+              idx
+            );
+          });
+
+          let final = rolloverDaily(
+            deduped.length ? deduped : rolled,
+            freshIso,
+          );
 
           const unsynced = final.filter(
             (item) =>
@@ -613,7 +630,7 @@ function IndexPage() {
     try {
       await fetch(`${API_URL}/api/tasks/${id}`, {
         method: "DELETE",
-        headers: getStrapiAuthHeaders(false),
+        headers: getStrapiAuthHeaders(true),
       });
     } catch {}
   };
@@ -721,7 +738,7 @@ function IndexPage() {
     try {
       await fetch(`${API_URL}/api/daily-tasks/${id}`, {
         method: "DELETE",
-        headers: getStrapiAuthHeaders(false),
+        headers: getStrapiAuthHeaders(true),
       });
     } catch {}
   };
@@ -759,7 +776,7 @@ function IndexPage() {
     try {
       await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
         method: "DELETE",
-        headers: getStrapiAuthHeaders(false),
+        headers: getStrapiAuthHeaders(true),
       });
     } catch {}
   };
