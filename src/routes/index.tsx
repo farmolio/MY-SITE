@@ -1,14 +1,14 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
 import { DailyProgressPhotos } from "../shared/ui/DailyProgressPhotos";
-import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   Clock,
+  Flame,
   Plus,
   RotateCcw,
   Trash2,
@@ -20,10 +20,10 @@ import {
   fetchHomeworkCollection,
   getStrapiAuthHeaders,
   getTodayIso,
+  isUserAuthenticated,
   toIsoDate,
   toggleCalendarEventCompleted,
 } from "../shared/lib/calendarSync";
-import { isUserAuthenticated } from "../shared/lib/calendarSync";
 
 export const Route = createFileRoute("/")({
   component: IndexPage,
@@ -97,8 +97,18 @@ function normalizeStartIso(raw: string | null): string {
   return `${y}-${m}-${d}`;
 }
 
+function pluralDayWord(days: number): string {
+  const mod100 = days % 100;
+  if (mod100 >= 11 && mod100 <= 14) return "дней";
+  const mod10 = days % 10;
+  if (mod10 === 1) return "день";
+  if (mod10 >= 2 && mod10 <= 4) return "дня";
+  return "дней";
+}
+
 function IndexPage() {
-  const todayIso = useMemo(() => getTodayIso(), []);
+  const [todayIso, setTodayIso] = useState(() => getTodayIso());
+
   const today = useMemo(() => {
     const [y, m, d] = todayIso.split("-").map(Number);
     return { year: y, month: m, day: d };
@@ -151,14 +161,24 @@ function IndexPage() {
     }
   });
 
-  const cleanDays = useMemo(() => {
+  const isTodayClosed = closedDays.includes(todayIso);
+
+  const { displayDays, isPendingStreak } = useMemo(() => {
     const [sy, sm, sd] = streakStartIso.split("-").map(Number);
     const [ty, tm, td] = todayIso.split("-").map(Number);
     const startUtc = Date.UTC(sy, sm - 1, sd);
     const todayUtc = Date.UTC(ty, tm - 1, td);
     const diff = Math.floor((todayUtc - startUtc) / 86400000);
-    return Math.max(1, diff + 1);
-  }, [streakStartIso, todayIso]);
+    const calendarDay = Math.max(1, diff + 1);
+
+    if (isTodayClosed) {
+      return { displayDays: calendarDay, isPendingStreak: false };
+    }
+    return {
+      displayDays: Math.max(0, calendarDay - 1),
+      isPendingStreak: true,
+    };
+  }, [streakStartIso, todayIso, isTodayClosed]);
 
   const saveLocalTasks = (items: TaskItem[]) =>
     localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(items));
@@ -167,36 +187,253 @@ function IndexPage() {
   const saveLocalHw = (items: HomeworkItem[]) =>
     localStorage.setItem(STORAGE_HOMEWORK_KEY, JSON.stringify(items));
 
-  const rolloverDaily = (items: DailyTaskItem[]): DailyTaskItem[] => {
-    const result = [...items];
-    const templates = new Map<string, DailyTaskItem>();
-    for (const item of result) {
-      const iso = toIsoDate(item.day, item.month, item.year);
-      if (iso < todayIso && !templates.has(item.title)) {
-        templates.set(item.title, item);
+  const rolloverDaily = useCallback(
+    (items: DailyTaskItem[], activeIso = todayIso): DailyTaskItem[] => {
+      const [ay, am, ad] = activeIso.split("-").map(Number);
+      const result = [...items];
+      const templates = new Map<string, DailyTaskItem>();
+      for (const item of result) {
+        const iso = toIsoDate(item.day, item.month, item.year);
+        if (iso < activeIso && !templates.has(item.title)) {
+          templates.set(item.title, item);
+        }
       }
-    }
-    for (const tpl of templates.values()) {
-      const hasToday = result.some(
-        (i) =>
-          i.title === tpl.title &&
-          i.day === today.day &&
-          i.month === today.month &&
-          i.year === today.year,
-      );
-      if (!hasToday) {
-        result.unshift({
-          id: `daily-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          title: tpl.title,
-          day: today.day,
-          month: today.month,
-          year: today.year,
-          completed: false,
-        });
+      for (const tpl of templates.values()) {
+        const hasToday = result.some(
+          (i) =>
+            i.title === tpl.title &&
+            i.day === ad &&
+            i.month === am &&
+            i.year === ay,
+        );
+        if (!hasToday) {
+          result.unshift({
+            id: `daily-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            title: tpl.title,
+            day: ad,
+            month: am,
+            year: ay,
+            completed: false,
+          });
+        }
       }
+      return result;
+    },
+    [todayIso],
+  );
+
+  const loadAllData = useCallback(async () => {
+    const freshIso = getTodayIso();
+    setTodayIso((prev) => (prev === freshIso ? prev : freshIso));
+    const [fy, fm, fd] = freshIso.split("-").map(Number);
+
+    let localTasks: TaskItem[] = [];
+    let localDaily: DailyTaskItem[] = [];
+    let localHw: HomeworkItem[] = [];
+
+    try {
+      localTasks = JSON.parse(localStorage.getItem(STORAGE_TASKS_KEY) || "[]");
+    } catch {}
+    try {
+      localDaily = JSON.parse(localStorage.getItem(STORAGE_DAILY_KEY) || "[]");
+    } catch {}
+    try {
+      localHw = JSON.parse(localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]");
+    } catch {}
+
+    if (localTasks.length) setTasks(localTasks);
+    if (localHw.length) setHomeworks(localHw);
+
+    const rolled = rolloverDaily(localDaily, freshIso);
+    if (rolled.length) {
+      setDailyTasks(rolled);
+      saveLocalDaily(rolled);
     }
-    return result;
-  };
+
+    try {
+      const headers = getStrapiAuthHeaders(false);
+      const ts = Date.now();
+      const [hwResult, tasksRes, dailyRes, closuresRes] = await Promise.all([
+        fetchHomeworkCollection(`_ts=${ts}`),
+        fetch(`${API_URL}/api/tasks?pagination[pageSize]=100&_ts=${ts}`, {
+          headers,
+          cache: "no-store",
+        }),
+        fetch(
+          `${API_URL}/api/daily-tasks?pagination[pageSize]=100&_ts=${ts}`,
+          {
+            headers,
+            cache: "no-store",
+          },
+        ),
+        fetch(
+          `${API_URL}/api/day-closures?sort[0]=dateKey:desc&pagination[limit]=10&_ts=${ts}`,
+          {
+            headers,
+            cache: "no-store",
+          },
+        ).catch(() => null),
+      ]);
+
+      setHwEndpoint(hwResult.endpoint);
+      let ok = false;
+
+      if (closuresRes?.ok) {
+        const cJson = await closuresRes.json().catch(() => null);
+        if (Array.isArray(cJson?.data)) {
+          const remoteClosed = cJson.data
+            .map((item: any) => {
+              const a = item?.attributes ?? item ?? {};
+              return String(a.dateKey || "").slice(0, 10);
+            })
+            .filter(Boolean);
+          if (remoteClosed.includes(freshIso)) {
+            setClosedDays((prev) => {
+              const next = Array.from(new Set([freshIso, ...prev]));
+              localStorage.setItem(
+                STORAGE_CLOSED_DAYS_KEY,
+                JSON.stringify(next),
+              );
+              return next;
+            });
+          }
+        }
+      }
+
+      if (hwResult.res?.ok) {
+        const json = await hwResult.res.json();
+        if (Array.isArray(json?.data)) {
+          const mapped = json.data.map((item: any) => {
+            const a = item.attributes ?? item;
+            const match = localHw.find(
+              (h) =>
+                (item.documentId && h.documentId === item.documentId) ||
+                h.id === item.id,
+            );
+            return {
+              id: item.id,
+              documentId: item.documentId,
+              calendarId: match?.calendarId,
+              subject: a.subject ?? "Предмет",
+              task: a.Task ?? a.task ?? "Задание",
+              date: a.date ?? "",
+              completed: Boolean(a.completed ?? match?.completed),
+            };
+          });
+          setHomeworks(mapped);
+          saveLocalHw(mapped);
+          ok = true;
+        }
+      }
+
+      if (tasksRes.ok) {
+        const json = await tasksRes.json();
+        if (Array.isArray(json?.data)) {
+          const mapped = json.data.map((item: any) => {
+            const a = item.attributes ?? item;
+            const match = localTasks.find(
+              (t) =>
+                (item.documentId && t.documentId === item.documentId) ||
+                t.id === item.id,
+            );
+            const rawTitle = a.Title ?? a.title ?? "";
+            const rawCategory = a.category ?? "";
+            return {
+              id: item.id,
+              documentId: item.documentId,
+              calendarId: match?.calendarId,
+              name: rawCategory || rawTitle || "Без названия",
+              description: rawCategory ? rawTitle : "",
+              day: Number(a.day ?? match?.day ?? fd),
+              month: Number(a.month ?? match?.month ?? fm),
+              year: Number(a.year ?? match?.year ?? fy),
+              time: a.time || match?.time || "12:00",
+              completed: Boolean(a.completed),
+            };
+          });
+          if (mapped.length || !localTasks.length) {
+            setTasks(mapped);
+            saveLocalTasks(mapped);
+          }
+          ok = true;
+        }
+      }
+
+      if (dailyRes.ok) {
+        const json = await dailyRes.json();
+        if (Array.isArray(json?.data)) {
+          const mapped = json.data.map((item: any) => {
+            const a = item.attributes ?? item;
+            const match = rolled.find(
+              (d) =>
+                (item.documentId && d.documentId === item.documentId) ||
+                d.id === item.id,
+            );
+            return {
+              id: item.id,
+              documentId: item.documentId,
+              calendarId: match?.calendarId,
+              title: a.title ?? a.Title ?? "Без названия",
+              day: Number(a.day ?? match?.day ?? fd),
+              month: Number(a.month ?? match?.month ?? fm),
+              year: Number(a.year ?? match?.year ?? fy),
+              completed: Boolean(a.completed),
+            };
+          });
+          let final = rolloverDaily(mapped.length ? mapped : rolled, freshIso);
+
+          const unsynced = final.filter(
+            (item) =>
+              item.day === fd &&
+              item.month === fm &&
+              item.year === fy &&
+              !item.documentId &&
+              String(item.id).startsWith("daily-local-"),
+          );
+
+          for (const item of unsynced) {
+            try {
+              const postRes = await fetch(`${API_URL}/api/daily-tasks`, {
+                method: "POST",
+                headers: getStrapiAuthHeaders(true),
+                body: JSON.stringify({
+                  data: {
+                    title: item.title,
+                    day: item.day,
+                    month: item.month,
+                    year: item.year,
+                    completed: item.completed,
+                  },
+                }),
+              });
+              const postBody = await postRes.json().catch(() => null);
+              if (postRes.ok && postBody?.data) {
+                const created = postBody.data;
+                const attrs = created.attributes ?? created;
+                final = final.map((t) =>
+                  t.id === item.id
+                    ? {
+                        ...t,
+                        id: created.id ?? t.id,
+                        documentId: created.documentId ?? attrs.documentId,
+                      }
+                    : t,
+                );
+              }
+            } catch {}
+          }
+
+          setDailyTasks(final);
+          saveLocalDaily(final);
+          ok = true;
+        }
+      }
+
+      setStatusNote(ok ? "Strapi подключён" : "Сохранение в браузере");
+    } catch {
+      setStatusNote("Strapi недоступен — сохранение в браузере");
+    }
+  }, [rolloverDaily]);
 
   if (!isUserAuthenticated()) {
     return (
@@ -219,183 +456,21 @@ function IndexPage() {
   }
 
   useEffect(() => {
-    const load = async () => {
-      let localTasks: TaskItem[] = [];
-      let localDaily: DailyTaskItem[] = [];
-      let localHw: HomeworkItem[] = [];
+    loadAllData();
 
-      try {
-        localTasks = JSON.parse(
-          localStorage.getItem(STORAGE_TASKS_KEY) || "[]",
-        );
-      } catch {}
-      try {
-        localDaily = JSON.parse(
-          localStorage.getItem(STORAGE_DAILY_KEY) || "[]",
-        );
-      } catch {}
-      try {
-        localHw = JSON.parse(
-          localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]",
-        );
-      } catch {}
-
-      if (localTasks.length) setTasks(localTasks);
-      if (localHw.length) setHomeworks(localHw);
-
-      const rolled = rolloverDaily(localDaily);
-      if (rolled.length) {
-        setDailyTasks(rolled);
-        saveLocalDaily(rolled);
-      }
-
-      try {
-        const headers = getStrapiAuthHeaders(false);
-        const [hwResult, tasksRes, dailyRes] = await Promise.all([
-          fetchHomeworkCollection(),
-          fetch(`${API_URL}/api/tasks`, { headers }),
-          fetch(`${API_URL}/api/daily-tasks`, { headers }),
-        ]);
-
-        setHwEndpoint(hwResult.endpoint);
-        let ok = false;
-
-        if (hwResult.res?.ok) {
-          const json = await hwResult.res.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = localHw.find(
-                (h) =>
-                  (item.documentId && h.documentId === item.documentId) ||
-                  h.id === item.id,
-              );
-              return {
-                id: item.id,
-                documentId: item.documentId,
-                calendarId: match?.calendarId,
-                subject: a.subject ?? "Предмет",
-                task: a.Task ?? a.task ?? "Задание",
-                date: a.date ?? "",
-                completed: Boolean(a.completed ?? match?.completed),
-              };
-            });
-            setHomeworks(mapped);
-            saveLocalHw(mapped);
-            ok = true;
-          }
-        }
-
-        if (tasksRes.ok) {
-          const json = await tasksRes.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = localTasks.find(
-                (t) =>
-                  (item.documentId && t.documentId === item.documentId) ||
-                  t.id === item.id,
-              );
-              const rawTitle = a.Title ?? a.title ?? "";
-              const rawCategory = a.category ?? "";
-              return {
-                id: item.id,
-                documentId: item.documentId,
-                calendarId: match?.calendarId,
-                name: rawCategory || rawTitle || "Без названия",
-                description: rawCategory ? rawTitle : "",
-                day: Number(a.day ?? match?.day ?? today.day),
-                month: Number(a.month ?? match?.month ?? today.month),
-                year: Number(a.year ?? match?.year ?? today.year),
-                time: a.time || match?.time || "12:00",
-                completed: Boolean(a.completed),
-              };
-            });
-            if (mapped.length || !localTasks.length) {
-              setTasks(mapped);
-              saveLocalTasks(mapped);
-            }
-            ok = true;
-          }
-        }
-
-        if (dailyRes.ok) {
-          const json = await dailyRes.json();
-          if (Array.isArray(json?.data)) {
-            const mapped = json.data.map((item: any) => {
-              const a = item.attributes ?? item;
-              const match = rolled.find(
-                (d) =>
-                  (item.documentId && d.documentId === item.documentId) ||
-                  d.id === item.id,
-              );
-              return {
-                id: item.id,
-                documentId: item.documentId,
-                calendarId: match?.calendarId,
-                title: a.title ?? a.Title ?? "Без названия",
-                day: Number(a.day ?? match?.day ?? today.day),
-                month: Number(a.month ?? match?.month ?? today.month),
-                year: Number(a.year ?? match?.year ?? today.year),
-                completed: Boolean(a.completed),
-              };
-            });
-            let final = rolloverDaily(mapped.length ? mapped : rolled);
-
-            const unsynced = final.filter(
-              (item) =>
-                item.day === today.day &&
-                item.month === today.month &&
-                item.year === today.year &&
-                !item.documentId &&
-                String(item.id).startsWith("daily-local-"),
-            );
-
-            for (const item of unsynced) {
-              try {
-                const postRes = await fetch(`${API_URL}/api/daily-tasks`, {
-                  method: "POST",
-                  headers: getStrapiAuthHeaders(true),
-                  body: JSON.stringify({
-                    data: {
-                      title: item.title,
-                      day: item.day,
-                      month: item.month,
-                      year: item.year,
-                      completed: item.completed,
-                    },
-                  }),
-                });
-                const postBody = await postRes.json().catch(() => null);
-                if (postRes.ok && postBody?.data) {
-                  const created = postBody.data;
-                  const attrs = created.attributes ?? created;
-                  final = final.map((t) =>
-                    t.id === item.id
-                      ? {
-                          ...t,
-                          id: created.id ?? t.id,
-                          documentId: created.documentId ?? attrs.documentId,
-                        }
-                      : t,
-                  );
-                }
-              } catch {}
-            }
-
-            setDailyTasks(final);
-            saveLocalDaily(final);
-            ok = true;
-          }
-        }
-
-        setStatusNote(ok ? "Strapi подключён" : "Сохранение в браузере");
-      } catch {
-        setStatusNote("Strapi недоступен — сохранение в браузере");
+    const handleRefresh = () => {
+      if (document.visibilityState === "visible") {
+        loadAllData();
       }
     };
-    load();
-  }, []);
+
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleRefresh);
+    };
+  }, [loadAllData]);
 
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -731,13 +806,27 @@ function IndexPage() {
     hasTodayPhoto &&
     (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
 
-  const isTodayClosed = closedDays.includes(todayIso);
-
-  const handleCloseToday = () => {
+  const handleCloseToday = async () => {
     if (!isDayReadyToClose || isTodayClosed) return;
     const nextClosed = [todayIso, ...closedDays];
     setClosedDays(nextClosed);
     localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify(nextClosed));
+
+    try {
+      await fetch(`${API_URL}/api/day-closures`, {
+        method: "POST",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify({
+          data: {
+            dateKey: todayIso,
+            closedAt: new Date().toISOString(),
+            habitsCount: completedDailyCount,
+            totalHabits: todayDaily.length,
+            streakDays: displayDays + 1,
+          },
+        }),
+      });
+    } catch {}
   };
 
   return (
@@ -748,7 +837,13 @@ function IndexPage() {
           70% { transform: scale(1.2); opacity: 1; }
           100% { transform: scale(1); opacity: 1; }
         }
+        @keyframes streakPop {
+          0% { transform: scale(0.85); }
+          60% { transform: scale(1.06); }
+          100% { transform: scale(1); }
+        }
         .animate-check-pop { animation: popCheck 0.25s ease-out forwards; }
+        .animate-streak-pop { animation: streakPop 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); }
       `}</style>
 
       <div className="min-h-screen bg-black text-white pb-24 relative font-sans select-none overflow-x-hidden">
@@ -770,15 +865,38 @@ function IndexPage() {
             <p className="text-[10px] sm:text-xs text-zinc-400">{statusNote}</p>
           </div>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
+          <section
+            className={`rounded-xl sm:rounded-3xl border p-3 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md transition ${
+              isPendingStreak
+                ? "border-zinc-800 bg-zinc-950/90"
+                : "border-amber-500/30 bg-zinc-950/90"
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
                   Чистый режим · Старт {streakStartIso}
                 </p>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <p className="text-lg sm:text-3xl font-black text-emerald-400">
-                    День {cleanDays}
+                <div
+                  key={`${displayDays}-${isPendingStreak}`}
+                  className="flex items-center gap-2 mt-0.5 animate-streak-pop"
+                >
+                  <span
+                    className={`inline-flex items-center justify-center w-7 h-7 sm:w-9 sm:h-9 rounded-full border ${
+                      isPendingStreak
+                        ? "bg-zinc-900 border-zinc-700 text-zinc-400"
+                        : "bg-amber-500/15 border-amber-400/40 text-amber-400"
+                    }`}
+                  >
+                    <Flame className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                  </span>
+                  <p
+                    className={`text-lg sm:text-3xl font-black ${
+                      isPendingStreak ? "text-zinc-400" : "text-amber-400"
+                    }`}
+                  >
+                    {displayDays} {pluralDayWord(displayDays)} правильного
+                    режима
                   </p>
                   <span className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300">
                     Задачи: {completedDailyCount}/{todayDaily.length} · Фото:{" "}
@@ -909,7 +1027,7 @@ function IndexPage() {
 
             <DailyProgressPhotos
               todayIso={todayIso}
-              currentDayNumber={cleanDays}
+              currentDayNumber={Math.max(1, displayDays)}
               onTodayPhotoChange={setHasTodayPhoto}
             />
           </section>
