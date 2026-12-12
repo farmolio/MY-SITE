@@ -259,13 +259,10 @@ function IndexPage() {
           headers,
           cache: "no-store",
         }),
-        fetch(
-          `${API_URL}/api/daily-tasks?pagination[pageSize]=100&_ts=${ts}`,
-          {
-            headers,
-            cache: "no-store",
-          },
-        ),
+        fetch(`${API_URL}/api/daily-tasks?pagination[pageSize]=100&_ts=${ts}`, {
+          headers,
+          cache: "no-store",
+        }),
         fetch(
           `${API_URL}/api/day-closures?sort[0]=dateKey:desc&pagination[limit]=10&_ts=${ts}`,
           {
