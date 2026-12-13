@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Camera, Images, Trash2 } from "lucide-react";
+import { Camera, Images, Plus, Trash2 } from "lucide-react";
 
 export interface ProgressPhotoEntry {
   id: string;
-  dateIso: string; // YYYY-MM-DD
+  dateIso: string;
   dayNumber: number;
   imageDataUrl: string;
   note?: string;
@@ -129,150 +129,144 @@ export const DailyProgressPhotos: React.FC<DailyProgressPhotosProps> = ({
     photos.find((p) => p.id === rightId) || photos[photos.length - 1];
 
   return (
-    <div className="pt-2.5 border-t border-zinc-800/90 space-y-2.5 sm:space-y-3">
+    <div className="surface-card-violet rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
-          <p className="text-[11px] sm:text-sm font-bold text-emerald-400">
-            Фото дня {hasTodayPhoto ? "· Готово" : "· Нужно сделать"}
-          </p>
-        </div>
-
-        {photos.length >= 2 && (
-          <button
-            type="button"
-            onClick={() => setCompareMode((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] sm:text-xs text-zinc-200 hover:border-emerald-500 transition"
-          >
-            <Images className="w-3 h-3 text-emerald-400" />
-            {compareMode ? "Лента" : "Сравнить"}
-          </button>
-        )}
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
-        <input
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Короткая заметка (сон, кожа, тренировка)..."
-          className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
-        />
-
-        <label className="inline-flex items-center justify-center gap-1.5 rounded-lg sm:rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 px-3 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-black cursor-pointer transition shrink-0">
-          <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          <span>
-            {isSaving
-              ? "Сжимаю..."
-              : hasTodayPhoto
-                ? "Обновить фото"
-                : "Сделать фото"}
+        <span className="text-xs font-bold uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+          <Camera className="w-3.5 h-3.5 text-violet-400" />
+          Фото дня #{currentDayNumber}
+        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-mono text-zinc-400 tabular">
+            {todayIso}
           </span>
-          <input
-            type="file"
-            accept="image/*"
-            capture="user"
-            disabled={isSaving}
-            onChange={handleFileSelect}
-            className="hidden"
-          />
-        </label>
+          {photos.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setCompareMode((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900/90 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-violet-500/40 transition"
+            >
+              <Images className="w-3 h-3 text-violet-400" />
+              {compareMode ? "Лента" : "Сравнить"}
+            </button>
+          )}
+        </div>
       </div>
 
-      {errorMsg && (
-        <p className="text-[10px] sm:text-xs text-red-400">{errorMsg}</p>
-      )}
+      <input
+        type="text"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Заметка к кадру (сон, форма, тренировка)..."
+        className="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500 transition"
+      />
+
+      <label className="min-h-[96px] rounded-xl border border-dashed border-violet-500/35 bg-black/40 hover:bg-violet-950/20 transition flex flex-col items-center justify-center p-3 text-center cursor-pointer group">
+        <div className="w-8 h-8 rounded-lg bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 group-hover:scale-105 transition mb-1.5">
+          <Plus className="w-4 h-4" />
+        </div>
+        <p className="text-xs font-semibold text-zinc-200">
+          {isSaving
+            ? "Сжимаю кадр..."
+            : hasTodayPhoto
+              ? "Обновить фото отчёта"
+              : "Загрузить фото отчёта"}
+        </p>
+        <p className="text-[10px] text-zinc-500 mt-0.5">
+          {hasTodayPhoto ? "Зафиксировано за сегодня" : "Нужно для фиксации серии"}
+        </p>
+        <input
+          type="file"
+          accept="image/*"
+          capture="user"
+          disabled={isSaving}
+          onChange={handleFileSelect}
+          className="hidden"
+        />
+      </label>
+
+      {errorMsg && <p className="text-[11px] text-red-400">{errorMsg}</p>}
 
       {compareMode && photos.length >= 2 ? (
-        <div className="space-y-2 rounded-xl border border-zinc-800 bg-black/80 p-2.5">
-          <div className="grid grid-cols-2 gap-2 text-[10px] sm:text-xs">
+        <div className="space-y-2 rounded-xl border border-white/10 bg-black/70 p-2.5">
+          <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
             <select
               value={leftPhoto?.id || ""}
               onChange={(e) => setLeftId(e.target.value)}
-              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-white"
+              className="rounded-lg border border-white/10 bg-zinc-950 px-2 py-1 text-white"
             >
               {photos.map((p) => (
                 <option key={p.id} value={p.id}>
-                  День {p.dayNumber} ({p.dateIso})
+                  День {p.dayNumber} · {p.dateIso}
                 </option>
               ))}
             </select>
             <select
               value={rightPhoto?.id || ""}
               onChange={(e) => setRightId(e.target.value)}
-              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-white"
+              className="rounded-lg border border-white/10 bg-zinc-950 px-2 py-1 text-white"
             >
               {photos.map((p) => (
                 <option key={p.id} value={p.id}>
-                  День {p.dayNumber} ({p.dateIso})
+                  День {p.dayNumber} · {p.dateIso}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            {leftPhoto && (
-              <div className="space-y-1">
-                <img
-                  src={leftPhoto.imageDataUrl}
-                  alt={`День ${leftPhoto.dayNumber}`}
-                  className="w-full h-44 object-cover rounded-lg border border-zinc-800"
-                />
-                <p className="text-[10px] text-zinc-400 text-center">
-                  День {leftPhoto.dayNumber} · {leftPhoto.dateIso}
-                </p>
-              </div>
-            )}
-            {rightPhoto && (
-              <div className="space-y-1">
-                <img
-                  src={rightPhoto.imageDataUrl}
-                  alt={`День ${rightPhoto.dayNumber}`}
-                  className="w-full h-44 object-cover rounded-lg border border-zinc-800"
-                />
-                <p className="text-[10px] text-zinc-400 text-center">
-                  День {rightPhoto.dayNumber} · {rightPhoto.dateIso}
-                </p>
-              </div>
+            {[leftPhoto, rightPhoto].map(
+              (item, idx) =>
+                item && (
+                  <div key={`${item.id}-${idx}`} className="space-y-1">
+                    <img
+                      src={item.imageDataUrl}
+                      alt={`День ${item.dayNumber}`}
+                      className="w-full h-36 object-cover rounded-lg border border-white/10"
+                    />
+                    <p className="text-[10px] font-mono text-zinc-400 text-center tabular">
+                      День {item.dayNumber} · {item.dateIso}
+                    </p>
+                  </div>
+                ),
             )}
           </div>
         </div>
-      ) : photos.length > 0 ? (
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {photos.slice(0, 7).map((p) => (
-            <div
-              key={p.id}
-              className="relative w-24 sm:w-28 shrink-0 rounded-xl border border-zinc-800 bg-black/80 overflow-hidden group"
-            >
-              <img
-                src={p.imageDataUrl}
-                alt={`День ${p.dayNumber}`}
-                className="w-full h-28 sm:h-32 object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => handleDeletePhoto(p.id)}
-                aria-label="Удалить фото дня"
-                className="absolute top-1 right-1 rounded-md bg-black/75 p-1 text-zinc-400 hover:text-red-400 transition"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-              <div className="p-1.5">
-                <p className="text-[10px] font-bold text-emerald-400">
-                  День {p.dayNumber}
-                </p>
-                <p className="text-[9px] text-zinc-500 truncate">{p.dateIso}</p>
-                {p.note && (
-                  <p className="text-[9px] text-zinc-300 truncate">{p.note}</p>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
       ) : (
-        <p className="text-[11px] sm:text-xs text-zinc-500 text-center py-1">
-          Пока нет фото. Сделай первый кадр, чтобы фиксировать прогресс.
-        </p>
+        photos.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {photos.slice(0, 7).map((p) => (
+              <div
+                key={p.id}
+                className="relative w-24 shrink-0 rounded-xl border border-white/10 bg-black/70 overflow-hidden group"
+              >
+                <img
+                  src={p.imageDataUrl}
+                  alt={`День ${p.dayNumber}`}
+                  className="w-full h-24 object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleDeletePhoto(p.id)}
+                  aria-label="Удалить фото дня"
+                  className="absolute top-1 right-1 rounded-md bg-black/75 p-1 text-zinc-400 hover:text-red-400 transition"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+                <div className="p-1.5">
+                  <p className="text-[10px] font-bold text-violet-300 tabular">
+                    День {p.dayNumber}
+                  </p>
+                  <p className="text-[9px] font-mono text-zinc-500 truncate">
+                    {p.dateIso}
+                  </p>
+                  {p.note && (
+                    <p className="text-[9px] text-zinc-300 truncate">{p.note}</p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       )}
     </div>
   );

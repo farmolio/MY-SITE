@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal Hub — Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #060608;
+      color: #f4f4f5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .surface-card {
+      background: linear-gradient(180deg, rgba(20, 18, 28, 0.92) 0%, rgba(12, 11, 17, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 20px 40px -20px rgba(0, 0, 0, 0.9);
+    }
+    .surface-card-red {
+      background: linear-gradient(145deg, rgba(36, 12, 18, 0.75) 0%, rgba(13, 12, 18, 0.96) 55%);
+      border: 1px solid rgba(239, 68, 68, 0.22);
+      box-shadow: inset 0 1px 0 rgba(248, 113, 113, 0.1), 0 20px 40px -20px rgba(0, 0, 0, 0.95);
+    }
+    .surface-card-violet {
+      background: linear-gradient(145deg, rgba(28, 17, 46, 0.75) 0%, rgba(13, 12, 18, 0.96) 55%);
+      border: 1px solid rgba(139, 92, 246, 0.22);
+      box-shadow: inset 0 1px 0 rgba(167, 139, 250, 0.1), 0 20px 40px -20px rgba(0, 0, 0, 0.95);
+    }
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-28 selection:bg-red-600 selection:text-white overflow-x-hidden">
+
+  <!-- Тонкое фоновое освещение без «мусорных» полос -->
+  <div class="fixed inset-0 pointer-events-none overflow-hidden">
+    <div class="absolute -top-40 left-1/2 -translate-x-1/2 w-[680px] h-[340px] bg-violet-700/15 rounded-full blur-[120px]"></div>
+    <div class="absolute top-24 -left-32 w-[420px] h-[420px] bg-red-600/10 rounded-full blur-[120px]"></div>
+  </div>
+
+  <!-- Основной контейнер -->
+  <main class="relative z-10 max-w-3xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-9 space-y-4 sm:space-y-6">
+
+    <!-- Верхний системный бар (вместо шаблонного H1 по центру) -->
+    <header class="flex items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] font-mono uppercase tracking-widest text-violet-400">ПН · 14 ДЕК</span>
+          <span class="text-zinc-700">/</span>
+          <span class="text-[11px] font-mono uppercase tracking-widest text-zinc-500">8Б КЛАСС</span>
+        </div>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-white mt-0.5">
+          Командный центр
+        </h1>
+      </div>
+
+      <!-- Компактный статус Strapi -->
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-900/90 border border-white/10">
+        <span class="relative flex h-2 w-2">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-75"></span>
+          <span class="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
+        </span>
+        <span class="text-[11px] font-mono text-zinc-300">Strapi Live</span>
+      </div>
+    </header>
+
+    <!-- BENTO ROW 1: Счётчик режима + Прогресс дня -->
+    <section class="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-4">
+
+      <!-- Карточка режима (7 колонок) -->
+      <div class="sm:col-span-7 surface-card-red rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-red-400">
+              <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+              Чистый режим · Старт 26.11
+            </span>
+            <div class="flex items-baseline gap-2.5 mt-1.5">
+              <span class="text-4xl sm:text-5xl font-black tracking-tight text-white tabular">18</span>
+              <span class="text-sm sm:text-base font-semibold text-zinc-400">дней подряд</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="px-2.5 py-1.5 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-500/30 text-[11px] font-semibold text-red-300 transition"
+          >
+            Сброс
+          </button>
+        </div>
+
+        <!-- Полоса готовности закрытия дня -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-zinc-400">Условия закрытия дня</span>
+            <span class="font-mono text-zinc-200 tabular">3 / 4 готово</span>
+          </div>
+          <div class="h-2 w-full rounded-full bg-black/70 overflow-hidden p-0.5 border border-white/5">
+            <div class="h-full w-3/4 rounded-full bg-gradient-to-r from-violet-600 to-red-500"></div>
+          </div>
+          <div class="flex items-center justify-between pt-1 gap-2">
+            <div class="flex items-center gap-2 text-[11px] text-zinc-400">
+              <span class="px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/20">Привычки 3/3 ✓</span>
+              <span class="px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-400 border border-white/10">Фото —</span>
+            </div>
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg shadow-red-950/60 transition"
+            >
+              Закрыть день
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Карточка фото-отчёта / чек-ина (5 колонок) -->
+      <div class="sm:col-span-5 surface-card-violet rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold uppercase tracking-wider text-violet-300">Фото дня #19</span>
+          <span class="text-[11px] font-mono text-zinc-500">14.12.26</span>
+        </div>
+
+        <!-- Плейсхолдер зоны загрузки фото -->
+        <div class="flex-1 min-h-[96px] rounded-xl border border-dashed border-violet-500/35 bg-black/40 hover:bg-violet-950/20 transition flex flex-col items-center justify-center p-3 text-center cursor-pointer group">
+          <div class="w-8 h-8 rounded-lg bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-300 group-hover:scale-105 transition mb-1.5">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+          </div>
+          <p class="text-xs font-semibold text-zinc-200">Загрузить фото отчёта</p>
+          <p class="text-[10px] text-zinc-500 mt-0.5">Нужно для фиксации серии</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENTO ROW 2: Ежедневные привычки -->
+    <section class="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-violet-500"></span>
+          <h2 class="text-sm sm:text-base font-bold text-white">Ежедневные задачи</h2>
+        </div>
+        <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/20 tabular">
+          2 / 3
+        </span>
+      </div>
+
+      <!-- Инпут добавления привычки -->
+      <div class="flex gap-2">
+        <input
+          type="text"
+          placeholder="Новая ежедневная привычка..."
+          class="flex-1 rounded-xl bg-black/70 border border-white/10 px-3.5 py-2 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500 transition"
+        />
+        <button
+          type="button"
+          class="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-violet-950/60 transition shrink-0"
+        >
+          + Добавить
+        </button>
+      </div>
+
+      <!-- Список привычек -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="flex items-center justify-between gap-2.5 rounded-xl bg-black/50 border border-violet-500/25 px-3 py-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-5 h-5 rounded-md bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            </span>
+            <span class="text-xs sm:text-sm text-zinc-400 line-through truncate">Без сахара и фастфуда</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2.5 rounded-xl bg-black/50 border border-violet-500/25 px-3 py-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-5 h-5 rounded-md bg-violet-600 text-white flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            </span>
+            <span class="text-xs sm:text-sm text-zinc-400 line-through truncate">Работа на ногах / шаг-выпад 20 мин</span>
+          </div>
+        </div>
+
+        <div class="sm:col-span-2 flex items-center justify-between gap-2.5 rounded-xl bg-black/60 border border-white/10 hover:border-violet-500/40 px-3 py-2.5 transition">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-5 h-5 rounded-md border border-zinc-600 bg-zinc-900 shrink-0"></span>
+            <span class="text-xs sm:text-sm font-medium text-zinc-100 truncate">Собрать сумку на утреннюю тренировку</span>
+          </div>
+          <span class="text-[10px] font-mono text-zinc-500 shrink-0">СЕГОДНЯ</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENTO ROW 3: Задачи + Домашка (в 2 колонки на десктопе) -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+
+      <!-- Колонка 1: Задачи и события -->
+      <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-red-500"></span>
+            <h2 class="text-sm sm:text-base font-bold text-white">Задачи и планы</h2>
+          </div>
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition"
+          >
+            + Задача
+          </button>
+        </div>
+
+        <div class="space-y-2">
+          <!-- Карточка задачи 1 -->
+          <div class="rounded-xl bg-black/60 border border-white/10 hover:border-red-500/40 p-3 flex items-start justify-between gap-2 transition">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <span class="w-5 h-5 rounded-md border border-zinc-600 bg-zinc-900 mt-0.5 shrink-0"></span>
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-semibold text-white">Тренировка · ДЮСШ 9</p>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Спарринги на саблях, разбор центра</p>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-red-500/15 text-red-400 border border-red-500/20 shrink-0 tabular">
+              16:30
+            </span>
+          </div>
+
+          <!-- Карточка задачи 2 -->
+          <div class="rounded-xl bg-black/60 border border-white/10 hover:border-red-500/40 p-3 flex items-start justify-between gap-2 transition">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <span class="w-5 h-5 rounded-md border border-zinc-600 bg-zinc-900 mt-0.5 shrink-0"></span>
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-semibold text-white">Обновить интерфейс сайта</p>
+                <p class="text-[11px] text-zinc-400 mt-0.5">Перевести страницы на новую тему</p>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-400 border border-white/10 shrink-0 tabular">
+              20:00
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Колонка 2: Домашнее задание -->
+      <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-violet-500"></span>
+            <h2 class="text-sm sm:text-base font-bold text-white">Домашнее задание</h2>
+          </div>
+          <a href="#" class="text-[11px] font-semibold text-violet-400 hover:text-violet-300 transition">
+            Расписание →
+          </a>
+        </div>
+
+        <div class="space-y-2">
+          <!-- Карточка ДЗ 1 -->
+          <div class="rounded-xl bg-black/60 border border-white/10 hover:border-violet-500/40 p-3 flex items-start justify-between gap-2 transition">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <span class="w-5 h-5 rounded-md border border-zinc-600 bg-zinc-900 mt-0.5 shrink-0"></span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] font-bold text-violet-400">Алгебра</span>
+                  <span class="text-[10px] font-mono px-1.5 rounded bg-zinc-900 text-zinc-400">СР</span>
+                </div>
+                <p class="text-xs sm:text-sm text-zinc-100 mt-0.5">№ 214, 218 (квадратные уравнения)</p>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-300 border border-white/10 shrink-0 tabular">
+              16.12
+            </span>
+          </div>
+
+          <!-- Карточка ДЗ 2 -->
+          <div class="rounded-xl bg-black/60 border border-white/10 hover:border-violet-500/40 p-3 flex items-start justify-between gap-2 transition">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <span class="w-5 h-5 rounded-md border border-zinc-600 bg-zinc-900 mt-0.5 shrink-0"></span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] font-bold text-red-400">Физика</span>
+                  <span class="text-[10px] font-mono px-1.5 rounded bg-zinc-900 text-zinc-400">СР</span>
+                </div>
+                <p class="text-xs sm:text-sm text-zinc-100 mt-0.5">Параграф 19, конспект в тетради</p>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-300 border border-white/10 shrink-0 tabular">
+              16.12
+            </span>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Нижний док с подписями и акцентами -->
+  <div class="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-sm">
+    <nav class="bg-[#0d0c13]/90 backdrop-blur-2xl border border-white/10 p-1.5 rounded-2xl shadow-2xl shadow-black flex items-center justify-between gap-1">
+      <a
+        href="#"
+        class="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white text-xs font-bold shadow-lg shadow-red-950/80"
+      >
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l9-9 9 9M5 10v10h14V10" />
+        </svg>
+        <span>Обзор</span>
+      </a>
+
+      <a
+        href="#"
+        class="p-2.5 rounded-xl text-zinc-400 hover:text-violet-300 hover:bg-violet-500/10 transition"
+        title="Календарь"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="18" rx="3" />
+          <path d="M16 2v4M8 2v4M3 10h18" />
+        </svg>
+      </a>
+
+      <a
+        href="#"
+        class="p-2.5 rounded-xl text-zinc-400 hover:text-violet-300 hover:bg-violet-500/10 transition"
+        title="Школа"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path d="M22 10L12 5 2 10l10 5 10-5z" />
+          <path d="M6 12v5c3 3 9 3 12 0v-5" />
+        </svg>
+      </a>
+
+      <a
+        href="#"
+        class="p-2.5 rounded-xl text-zinc-400 hover:text-violet-300 hover:bg-violet-500/10 transition"
+        title="Профиль"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M5 20a7 7 0 0114 0" />
+        </svg>
+      </a>
+    </nav>
+  </div>
+
+</body>
+</html>

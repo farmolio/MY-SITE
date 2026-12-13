@@ -62,7 +62,7 @@ function ProfilePage() {
           setUser(null);
         }
       } catch {
-        // Если Strapi временно недоступен, оставляем кэшированного пользователя до проверки сети
+        // Оставляем кэшированного пользователя при временной недоступности сервера
       } finally {
         setLoading(false);
       }
@@ -114,63 +114,54 @@ function ProfilePage() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white pb-24 relative font-sans select-none overflow-x-hidden">
-      <div
-        className="fixed inset-0 pointer-events-none opacity-20"
-        style={{
-          backgroundImage: `repeating-linear-gradient(
-            45deg,
-            #dc2626 0,
-            #dc2626 2px,
-            transparent 0,
-            transparent 12px
-          )`,
-        }}
-      />
-      <div className="fixed -top-24 -left-24 w-96 h-96 bg-red-600/30 rounded-full blur-3xl pointer-events-none" />
-
+    <div className="min-h-screen pb-28 select-none">
       <Header />
 
-      <div className="relative z-10 max-w-md mx-auto px-3 sm:px-4 pt-6 sm:pt-12 space-y-4">
-        <div className="text-center space-y-1">
-          <h1 className="text-xl sm:text-3xl font-black text-red-500">
-            Профиль
-          </h1>
-          <p className="text-[11px] sm:text-xs text-zinc-400">
-            Аккаунт Strapi только для владельца
-          </p>
-        </div>
+      <main className="max-w-md mx-auto px-3.5 sm:px-6 pt-6 sm:pt-12 space-y-4">
+        <header className="flex items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-mono uppercase tracking-widest text-violet-400">
+              STRAPI ACCOUNT
+            </span>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white mt-0.5">
+              Профиль
+            </h1>
+          </div>
+          <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-zinc-900/90 border border-white/10 text-zinc-300">
+            {user ? "ONLINE" : "GUEST"}
+          </span>
+        </header>
 
-        <section className="rounded-2xl border border-red-900/30 bg-zinc-950/90 p-4 sm:p-6 shadow-xl backdrop-blur-md">
+        <section className="surface-card rounded-2xl p-4 sm:p-6">
           {loading ? (
             <p className="text-xs sm:text-sm text-zinc-400 text-center py-6">
               Проверка входа...
             </p>
           ) : user ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3">
-                <UserCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+              <div className="surface-card-violet flex items-center gap-3 rounded-xl p-3.5">
+                <UserCheck className="w-5 h-5 text-violet-300 shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-[10px] sm:text-xs uppercase tracking-wider text-emerald-400 font-semibold">
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-violet-300 font-semibold">
                     Вход выполнен
                   </p>
                   <p className="text-xs sm:text-sm font-bold text-white truncate">
                     {user.username || user.email}
                   </p>
                   {user.email && user.username && (
-                    <p className="text-[10px] sm:text-xs text-zinc-400 truncate">
+                    <p className="text-[11px] text-zinc-400 truncate">
                       {user.email}
                     </p>
                   )}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-800 bg-black/70 p-3 text-[11px] sm:text-xs text-zinc-400 space-y-1">
+              <div className="rounded-xl border border-white/10 bg-black/60 p-3 text-xs text-zinc-400 space-y-1">
                 <div className="flex items-center gap-1.5 text-zinc-200 font-semibold">
-                  <ShieldCheck className="w-4 h-4 text-red-500 shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-red-400 shrink-0" />
                   <span>Личный аккаунт активен</span>
                 </div>
-                <p className="truncate font-mono text-[10px] text-zinc-500">
+                <p className="truncate font-mono text-[11px] text-zinc-500 tabular">
                   ID: {user.id}
                 </p>
               </div>
@@ -178,16 +169,16 @@ function ProfilePage() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-950/40 px-4 py-2.5 text-xs sm:text-sm font-bold text-red-300 hover:bg-red-900/50 active:scale-95 transition"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-950/60 px-4 py-2.5 text-xs sm:text-sm font-bold text-red-300 hover:bg-red-900/70 transition"
               >
                 <LogOut className="w-4 h-4" />
-                Выйти из аккаунта
+                <span>Выйти из аккаунта</span>
               </button>
             </div>
           ) : (
             <form onSubmit={handleLogin} className="space-y-3.5">
               <div>
-                <label className="block text-[11px] sm:text-xs text-zinc-300 mb-1">
+                <label className="block text-xs text-zinc-300 mb-1">
                   Email или логин
                 </label>
                 <input
@@ -196,12 +187,12 @@ function ProfilePage() {
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder="Логин или email из Strapi"
-                  className="w-full rounded-xl border border-zinc-800 bg-black px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                  className="w-full rounded-xl border border-white/10 bg-black/70 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] sm:text-xs text-zinc-300 mb-1">
+                <label className="block text-xs text-zinc-300 mb-1">
                   Пароль
                 </label>
                 <input
@@ -210,26 +201,24 @@ function ProfilePage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-zinc-800 bg-black px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                  className="w-full rounded-xl border border-white/10 bg-black/70 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500"
                 />
               </div>
 
-              {errorMsg && (
-                <p className="text-[11px] sm:text-xs text-red-400">{errorMsg}</p>
-              )}
+              {errorMsg && <p className="text-xs text-red-400">{errorMsg}</p>}
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-red-500 active:scale-95 transition shadow-lg shadow-red-600/30"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-lg shadow-red-950/60 transition"
               >
                 <LogIn className="w-4 h-4" />
-                {submitting ? "Входим..." : "Войти"}
+                <span>{submitting ? "Входим..." : "Войти"}</span>
               </button>
             </form>
           )}
         </section>
-      </div>
+      </main>
     </div>
   );
 }

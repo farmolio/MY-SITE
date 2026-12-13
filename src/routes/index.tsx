@@ -132,9 +132,8 @@ function IndexPage() {
   >("school-grades");
 
   const [searchQuery] = useState("");
-  const [statusNote, setStatusNote] = useState(
-    "Проверка подключения к Strapi...",
-  );
+  const [statusNote, setStatusNote] = useState("Проверка связи...");
+  const [isOnline, setIsOnline] = useState(false);
 
   const [streakStartIso, setStreakStartIso] = useState(() =>
     normalizeStartIso(localStorage.getItem(STORAGE_STREAK_KEY)),
@@ -473,9 +472,11 @@ function IndexPage() {
         }
       }
 
-      setStatusNote(ok ? "Strapi подключён" : "Сохранение в браузере");
+      setIsOnline(ok);
+      setStatusNote(ok ? "Strapi Live" : "Локально");
     } catch {
-      setStatusNote("Strapi недоступен — сохранение в браузере");
+      setIsOnline(false);
+      setStatusNote("Локально");
     }
   }, [rolloverDaily]);
 
@@ -544,22 +545,32 @@ function IndexPage() {
     [todayDaily],
   );
 
+  const totalConditions = todayDaily.length + 1;
+  const metConditions = completedDailyCount + (hasTodayPhoto ? 1 : 0);
+  const progressPercent = Math.min(
+    100,
+    Math.round((metConditions / Math.max(1, totalConditions)) * 100),
+  );
+
   const isDayReadyToClose =
     hasTodayPhoto &&
     (todayDaily.length === 0 || completedDailyCount === todayDaily.length);
 
   if (!authed) {
     return (
-      <div className="min-h-screen bg-black text-white pb-24 relative font-sans">
+      <div className="min-h-screen pb-28 px-4 pt-20">
         <Header />
-        <div className="max-w-md mx-auto px-4 pt-20 text-center space-y-4">
-          <h1 className="text-xl font-black text-red-500">Доступ закрыт</h1>
+        <div className="surface-card max-w-md mx-auto rounded-2xl p-6 text-center space-y-4">
+          <span className="text-[11px] font-mono uppercase tracking-widest text-violet-400">
+            AUTH REQUIRED
+          </span>
+          <h1 className="text-xl font-extrabold text-red-400">Доступ закрыт</h1>
           <p className="text-xs text-zinc-400">
             Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
           </p>
           <Link
             to="/profile"
-            className="inline-block rounded-xl bg-red-600 hover:bg-red-500 px-5 py-2.5 text-xs font-bold text-white transition"
+            className="inline-block rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-red-950/60 transition"
           >
             Перейти в профиль
           </Link>
@@ -641,15 +652,9 @@ function IndexPage() {
           setTasks(updated);
           saveLocalTasks(updated);
         }
-      } else {
-        const errJson = await res.json().catch(() => null);
-        console.error("Ошибка сохранения Task в Strapi:", res.status, errJson);
       }
-    } catch (err) {
-      console.error("Сетевая ошибка сохранения Task:", err);
-    } finally {
-      setIsAddingTask(false);
-    }
+    } catch {}
+    setIsAddingTask(false);
   };
 
   const handleToggleTask = async (task: TaskItem) => {
@@ -748,10 +753,8 @@ function IndexPage() {
           saveLocalDaily(updated);
         }
       }
-    } catch {
-    } finally {
-      setIsAddingDaily(false);
-    }
+    } catch {}
+    setIsAddingDaily(false);
   };
 
   const handleToggleDaily = async (item: DailyTaskItem) => {
@@ -897,108 +900,122 @@ function IndexPage() {
   };
 
   return (
-    <>
-      <style>{`
-        @keyframes popCheck {
-          0% { transform: scale(0.4); opacity: 0; }
-          70% { transform: scale(1.2); opacity: 1; }
-          100% { transform: scale(1); opacity: 1; }
-        }
-        @keyframes streakPop {
-          0% { transform: scale(0.85); }
-          60% { transform: scale(1.06); }
-          100% { transform: scale(1); }
-        }
-        .animate-check-pop { animation: popCheck 0.25s ease-out forwards; }
-        .animate-streak-pop { animation: streakPop 0.35s cubic-bezier(0.2, 1.3, 0.4, 1); }
-      `}</style>
+    <div className="min-h-screen pb-28 select-none">
+      <Header />
 
-      <div className="min-h-screen bg-black text-white pb-24 relative font-sans select-none overflow-x-hidden">
-        <div
-          className="fixed inset-0 pointer-events-none opacity-20"
-          style={{
-            backgroundImage: `repeating-linear-gradient(45deg, #dc2626 0, #dc2626 2px, transparent 0, transparent 12px)`,
-          }}
-        />
-        <div className="fixed -top-24 -left-24 w-96 h-96 bg-red-600/30 rounded-full blur-3xl pointer-events-none" />
-
-        <Header />
-
-        <div className="relative z-10 max-w-2xl mx-auto px-2.5 sm:px-4 pt-3 sm:pt-10 space-y-3 sm:space-y-6">
-          <div className="text-center space-y-0.5">
-            <h1 className="text-lg sm:text-4xl font-black tracking-tight text-red-500">
-              Главная страница
+      <main className="max-w-3xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-9 space-y-4 sm:space-y-6">
+        <header className="flex items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono uppercase tracking-widest text-violet-400 tabular">
+                {todayIso}
+              </span>
+              <span className="text-zinc-700">/</span>
+              <span className="text-[11px] font-mono uppercase tracking-widest text-zinc-500">
+                8Б КЛАСС
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white mt-0.5">
+              Командный центр
             </h1>
-            <p className="text-[10px] sm:text-xs text-zinc-400">{statusNote}</p>
           </div>
 
-          <section
-            className={`rounded-xl sm:rounded-3xl border p-2.5 sm:p-5 space-y-2 sm:space-y-4 shadow-xl backdrop-blur-md transition ${
-              isPendingStreak
-                ? "border-zinc-800 bg-zinc-950/90"
-                : "border-amber-500/30 bg-zinc-950/90"
-            }`}
-          >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                <p className="text-[9px] sm:text-xs uppercase tracking-wider text-zinc-400 font-semibold">
-                  Режим · Старт {streakStartIso}
-                </p>
-                <span className="text-[9px] sm:text-xs px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300 shrink-0">
-                  Задачи {completedDailyCount}/{todayDaily.length} · Фото{" "}
-                  {hasTodayPhoto ? "✓" : "—"}
-                </span>
-              </div>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-900/90 border border-white/10 shrink-0">
+            <span className="relative flex h-2 w-2">
+              {isOnline && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex rounded-full h-2 w-2 ${
+                  isOnline ? "bg-violet-500" : "bg-zinc-500"
+                }`}
+              />
+            </span>
+            <span className="text-[11px] font-mono text-zinc-300">
+              {statusNote}
+            </span>
+          </div>
+        </header>
 
-              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+        <section className="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-4">
+          <div className="sm:col-span-7 surface-card-red rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-red-400 tabular">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                  Чистый режим · Старт {streakStartIso}
+                </span>
                 <div
                   key={`${displayDays}-${isPendingStreak}`}
-                  className="flex items-center gap-1.5 min-w-0 animate-streak-pop"
+                  className="flex items-baseline gap-2.5 mt-1.5 animate-streak-pop"
                 >
+                  <Flame
+                    className={`w-5 h-5 self-center shrink-0 ${
+                      isPendingStreak ? "text-zinc-500" : "text-red-400"
+                    }`}
+                  />
                   <span
-                    className={`inline-flex items-center justify-center w-6 h-6 sm:w-9 sm:h-9 rounded-full border shrink-0 ${
-                      isPendingStreak
-                        ? "bg-zinc-900 border-zinc-700 text-zinc-400"
-                        : "bg-amber-500/15 border-amber-400/40 text-amber-400"
+                    className={`text-4xl sm:text-5xl font-black tracking-tight tabular ${
+                      isPendingStreak ? "text-zinc-400" : "text-white"
                     }`}
                   >
-                    <Flame className="w-3.5 h-3.5 sm:w-5 sm:h-5 fill-current" />
+                    {displayDays}
                   </span>
-                  <p
-                    className={`text-sm sm:text-2xl font-black leading-tight ${
-                      isPendingStreak ? "text-zinc-400" : "text-amber-400"
-                    }`}
-                  >
-                    {displayDays} {pluralDayWord(displayDays)} режима
-                  </p>
+                  <span className="text-sm sm:text-base font-semibold text-zinc-400">
+                    {pluralDayWord(displayDays)} подряд
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRelapseReset}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-500/30 text-[11px] font-semibold text-red-300 transition shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Сброс</span>
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">Условия закрытия дня</span>
+                <span className="font-mono text-zinc-200 tabular">
+                  {metConditions} / {totalConditions} готово
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-black/70 overflow-hidden p-0.5 border border-white/5">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-violet-600 to-red-500 transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/20 font-mono tabular">
+                    Задачи {completedDailyCount}/{todayDaily.length}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-400 border border-white/10 font-mono">
+                    Фото {hasTodayPhoto ? "✓" : "—"}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleCloseToday}
-                    disabled={!isDayReadyToClose || isTodayClosed}
-                    className={`inline-flex items-center gap-1 rounded-lg sm:rounded-xl px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-bold transition shrink-0 ${
-                      isTodayClosed
-                        ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-300"
-                        : isDayReadyToClose
-                          ? "bg-emerald-500 text-black hover:bg-emerald-400 active:scale-95"
-                          : "border border-zinc-800 bg-zinc-900 text-zinc-500 cursor-not-allowed"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                    <span>{isTodayClosed ? "Закрыт" : "Закрыть"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleRelapseReset}
-                    className="inline-flex items-center gap-1 rounded-lg sm:rounded-xl border border-red-500/40 bg-red-950/40 px-2 sm:px-3 py-1 sm:py-1.5 text-[10px] sm:text-xs font-semibold text-red-300 hover:bg-red-900/50 active:scale-95 transition shrink-0"
-                  >
-                    <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                    <span>Сбросить</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseToday}
+                  disabled={!isDayReadyToClose || isTodayClosed}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                    isTodayClosed
+                      ? "border border-violet-500/40 bg-violet-950/50 text-violet-200"
+                      : isDayReadyToClose
+                        ? "bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-950/60"
+                        : "border border-white/10 bg-zinc-900/80 text-zinc-500 cursor-not-allowed"
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{isTodayClosed ? "День закрыт" : "Закрыть день"}</span>
+                </button>
               </div>
             </div>
 
@@ -1006,12 +1023,12 @@ function IndexPage() {
               type="text"
               value={relapseReason}
               onChange={(e) => setRelapseReason(e.target.value)}
-              placeholder="Причина срыва (если сбрасываешь счётчик)..."
-              className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black/80 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+              placeholder="Причина срыва (если нажмёшь сброс)..."
+              className="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500 transition"
             />
 
             {relapses.length > 0 && (
-              <div className="space-y-0.5 text-[10px] sm:text-xs text-zinc-400">
+              <div className="space-y-0.5 text-[11px] font-mono text-zinc-400">
                 {relapses.map((item, idx) => (
                   <div key={`${item.date}-${idx}`} className="truncate">
                     {item.date}: {item.reason}
@@ -1019,105 +1036,133 @@ function IndexPage() {
                 ))}
               </div>
             )}
+          </div>
 
-            <div className="pt-2 border-t border-zinc-800/90 space-y-2 sm:space-y-3">
-              <p className="text-[11px] sm:text-sm font-bold text-emerald-400">
-                Ежедневные задачи
-              </p>
-
-              <form onSubmit={handleAddDaily} className="flex gap-1.5 sm:gap-2">
-                <input
-                  type="text"
-                  value={dailyTitle}
-                  onChange={(e) => setDailyTitle(e.target.value)}
-                  placeholder=""
-                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
-                />
-                <button
-                  type="submit"
-                  disabled={isAddingDaily}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg sm:rounded-xl bg-emerald-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-black hover:bg-emerald-500 active:scale-95 transition shrink-0"
-                >
-                  <Plus className="w-3 h-3 sm:w-4 sm:h-4" />
-                  <span>Создать</span>
-                </button>
-              </form>
-
-              {todayDaily.length === 0 ? (
-                <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
-                  Ежедневных задач пока нет.
-                </p>
-              ) : (
-                <div className="space-y-1.5 sm:space-y-2">
-                  {todayDaily.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 px-2.5 sm:px-3.5 py-1.5 sm:py-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDaily(item)}
-                        className="flex items-center gap-2 sm:gap-3 text-left flex-1 min-w-0"
-                      >
-                        <span
-                          className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 transition ${
-                            item.completed
-                              ? "bg-emerald-500 border-emerald-400 text-black"
-                              : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
-                          }`}
-                        >
-                          {item.completed && (
-                            <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
-                          )}
-                        </span>
-                        <span
-                          className={`text-[11px] sm:text-sm wrap-break-word ${
-                            item.completed
-                              ? "line-through text-emerald-400/80"
-                              : "text-white"
-                          }`}
-                        >
-                          {item.title}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDaily(item)}
-                        aria-label="Удалить ежедневную задачу"
-                        className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg hover:bg-zinc-900 shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
+          <div className="sm:col-span-5 flex flex-col">
             <DailyProgressPhotos
               todayIso={todayIso}
               currentDayNumber={Math.max(1, displayDays)}
               onTodayPhotoChange={setHasTodayPhoto}
             />
-          </section>
+          </div>
+        </section>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-xl backdrop-blur-md">
-            <form onSubmit={handleAddTask} className="space-y-1.5 sm:space-y-2">
-              <div className="flex gap-1.5 sm:gap-2">
+        <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-violet-500" />
+              <h2 className="text-sm sm:text-base font-bold text-white">
+                Ежедневные задачи
+              </h2>
+            </div>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/20 tabular">
+              {completedDailyCount} / {todayDaily.length}
+            </span>
+          </div>
+
+          <form onSubmit={handleAddDaily} className="flex gap-2">
+            <input
+              type="text"
+              value={dailyTitle}
+              onChange={(e) => setDailyTitle(e.target.value)}
+              placeholder="Новая ежедневная привычка или задача..."
+              className="flex-1 min-w-0 rounded-xl bg-black/70 border border-white/10 px-3.5 py-2 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500 transition"
+            />
+            <button
+              type="submit"
+              disabled={isAddingDaily}
+              className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-violet-950/60 transition shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Добавить</span>
+            </button>
+          </form>
+
+          {todayDaily.length === 0 ? (
+            <p className="text-xs text-zinc-500 py-2 text-center">
+              Ежедневных задач пока нет.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {todayDaily.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 border transition ${
+                    item.completed
+                      ? "bg-black/50 border-violet-500/25"
+                      : "bg-black/60 border-white/10 hover:border-violet-500/40"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDaily(item)}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition ${
+                        item.completed
+                          ? "bg-violet-600 text-white"
+                          : "border border-zinc-600 bg-zinc-900 text-transparent"
+                      }`}
+                    >
+                      {item.completed && (
+                        <Check className="w-3.5 h-3.5 stroke-3 animate-check-pop" />
+                      )}
+                    </span>
+                    <span
+                      className={`text-xs sm:text-sm truncate ${
+                        item.completed
+                          ? "line-through text-zinc-400"
+                          : "font-medium text-zinc-100"
+                      }`}
+                    >
+                      {item.title}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDaily(item)}
+                    aria-label="Удалить ежедневную задачу"
+                    className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+          <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-red-500" />
+                <h2 className="text-sm sm:text-base font-bold text-white">
+                  Задачи и планы
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono text-zinc-400 tabular">
+                {filteredTasks.length}
+              </span>
+            </div>
+
+            <form onSubmit={handleAddTask} className="space-y-2">
+              <div className="flex gap-2">
                 <input
                   type="text"
                   value={taskName}
                   onChange={(e) => setTaskName(e.target.value)}
-                  placeholder="Добавьте название..."
-                  className="flex-1 min-w-0 rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                  placeholder="Название задачи или события..."
+                  className="flex-1 min-w-0 rounded-xl bg-black/70 border border-white/10 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500 transition"
                 />
                 <button
                   type="submit"
                   disabled={isAddingTask}
-                  aria-label="Добавить задачу или событие"
-                  className="inline-flex items-center justify-center rounded-lg sm:rounded-xl bg-red-600 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-sm font-bold text-white hover:bg-red-500 active:scale-95 transition shrink-0 shadow-md shadow-red-600/30"
+                  aria-label="Добавить задачу"
+                  className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-950/60 transition shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
+                  <Plus className="w-4 h-4" />
                 </button>
               </div>
 
@@ -1125,35 +1170,34 @@ function IndexPage() {
                 type="text"
                 value={taskDescription}
                 onChange={(e) => setTaskDescription(e.target.value)}
-                placeholder="Добавьте описание..."
-                className="w-full rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500"
+                placeholder="Описание или заметка..."
+                className="w-full rounded-xl bg-black/70 border border-white/10 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-red-500 transition"
               />
 
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <input
                   type="date"
                   value={taskDateIso}
                   onChange={(e) => setTaskDateIso(e.target.value)}
                   aria-label="Дата"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
+                  className="rounded-xl bg-black/70 border border-white/10 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-red-500"
                 />
-
                 <input
                   type="time"
                   value={taskTime}
                   onChange={(e) => setTaskTime(e.target.value)}
                   aria-label="Время"
-                  className="rounded-lg sm:rounded-xl border border-zinc-800 bg-black px-2 sm:px-3 py-1 sm:py-2 text-[10px] sm:text-sm text-white focus:outline-none focus:border-red-500 scheme-dark"
+                  className="rounded-xl bg-black/70 border border-white/10 px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-red-500"
                 />
               </div>
             </form>
 
             {filteredTasks.length === 0 ? (
-              <p className="text-[11px] sm:text-sm text-zinc-500 py-2 text-center">
+              <p className="text-xs text-zinc-500 py-2 text-center">
                 Задач пока нет.
               </p>
             ) : (
-              <div className="space-y-1.5 sm:space-y-2">
+              <div className="space-y-2">
                 {filteredTasks.map((task) => {
                   const formattedDate = formatTaskDate(
                     task.day,
@@ -1163,133 +1207,124 @@ function IndexPage() {
                   return (
                     <div
                       key={task.id}
-                      className="rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2"
+                      className="rounded-xl bg-black/60 border border-white/10 hover:border-red-500/40 p-3 flex items-start justify-between gap-2 transition"
                     >
-                      <div className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleTask(task)}
-                          className="flex items-start sm:items-center gap-2 sm:gap-2.5 text-left flex-1 min-w-0"
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTask(task)}
+                        className="flex items-start gap-2.5 min-w-0 flex-1 text-left"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 shrink-0 transition ${
+                            task.completed
+                              ? "bg-red-600 text-white"
+                              : "border border-zinc-600 bg-zinc-900 text-transparent"
+                          }`}
                         >
-                          <span
-                            className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
+                          {task.completed && (
+                            <Check className="w-3.5 h-3.5 stroke-3 animate-check-pop" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-xs sm:text-sm font-semibold ${
                               task.completed
-                                ? "bg-emerald-500 border-emerald-400 text-black"
-                                : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
+                                ? "line-through text-zinc-400"
+                                : "text-white"
                             }`}
                           >
-                            {task.completed && (
-                              <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <p
-                              className={`text-[11px] sm:text-sm font-semibold wrap-break-word ${
-                                task.completed
-                                  ? "line-through text-emerald-400/80"
-                                  : "text-white"
-                              }`}
-                            >
-                              {task.name}
+                            {task.name}
+                          </p>
+                          {task.description && (
+                            <p className="text-[11px] text-zinc-400 mt-0.5">
+                              {task.description}
                             </p>
-                            {task.description && (
-                              <p
-                                className={`text-[10px] sm:text-xs wrap-break-word mt-0.5 ${
-                                  task.completed
-                                    ? "line-through text-emerald-400/60"
-                                    : "text-zinc-400"
-                                }`}
-                              >
-                                {task.description}
-                              </p>
+                          )}
+                          <div className="flex items-center gap-2 mt-1.5 flex-wrap text-[10px] font-mono text-zinc-400 tabular">
+                            {formattedDate && (
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar className="w-3 h-3 text-zinc-500" />
+                                {formattedDate}
+                              </span>
+                            )}
+                            {task.time && (
+                              <span className="inline-flex items-center gap-1 text-red-400">
+                                <Clock className="w-3 h-3" />
+                                {task.time}
+                              </span>
                             )}
                           </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task)}
-                          aria-label="Удалить"
-                          className="sm:hidden text-zinc-500 hover:text-red-400 transition p-0.5 rounded-lg hover:bg-zinc-900 shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between sm:justify-end gap-1 pl-6 sm:pl-0 flex-wrap">
-                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-                          {formattedDate && (
-                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
-                              <Calendar className="w-2 h-2 sm:w-3 sm:h-3 text-zinc-400" />
-                              {formattedDate}
-                            </span>
-                          )}
-                          {task.time && (
-                            <span className="inline-flex items-center gap-1 text-[9px] sm:text-[11px] px-1.5 sm:px-2 py-0.5 rounded bg-zinc-900 text-red-400 border border-zinc-800 shrink-0 font-mono">
-                              <Clock className="w-2 h-2 sm:w-3 sm:h-3 text-red-500" />
-                              {task.time}
-                            </span>
-                          )}
                         </div>
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task)}
-                          aria-label="Удалить"
-                          className="hidden sm:inline-flex text-zinc-500 hover:text-red-400 transition p-1.5 rounded-lg hover:bg-zinc-900 shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTask(task)}
+                        aria-label="Удалить"
+                        className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   );
                 })}
               </div>
             )}
-          </section>
+          </div>
 
-          <section className="rounded-xl sm:rounded-3xl border border-red-900/30 bg-zinc-950/90 p-2.5 sm:p-5 space-y-2 sm:space-y-3 shadow-xl backdrop-blur-md">
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-bold text-red-400">
-              <BookOpen className="w-3 h-3 sm:w-4 sm:h-4" />
-              <span>Домашнее задание</span>
+          <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-violet-500" />
+                <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-violet-400" />
+                  Домашнее задание
+                </h2>
+              </div>
+              <Link
+                to="/school"
+                className="text-[11px] font-semibold text-violet-400 hover:text-violet-300 transition"
+              >
+                Расписание →
+              </Link>
             </div>
 
             {filteredHw.length === 0 ? (
-              <p className="text-[11px] sm:text-sm text-zinc-500 py-1.5 text-center">
+              <p className="text-xs text-zinc-500 py-2 text-center">
                 Домашних заданий пока нет.
               </p>
             ) : (
-              <div className="space-y-1.5 sm:space-y-2">
+              <div className="space-y-2">
                 {filteredHw.map((hw) => (
                   <div
                     key={hw.id}
-                    className="flex items-start sm:items-center justify-between gap-2 rounded-lg sm:rounded-xl border border-zinc-800/80 bg-black/70 p-2 sm:px-3.5 sm:py-3"
+                    className="rounded-xl bg-black/60 border border-white/10 hover:border-violet-500/40 p-3 flex items-start justify-between gap-2 transition"
                   >
                     <button
                       type="button"
                       onClick={() => handleToggleHw(hw)}
-                      className="flex items-start sm:items-center gap-2 sm:gap-2.5 min-w-0 flex-1 text-left"
+                      className="flex items-start gap-2.5 min-w-0 flex-1 text-left"
                     >
                       <span
-                        className={`w-4 h-4 sm:w-6 sm:h-6 rounded sm:rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 transition ${
+                        className={`w-5 h-5 rounded-md flex items-center justify-center mt-0.5 shrink-0 transition ${
                           hw.completed
-                            ? "bg-emerald-500 border-emerald-400 text-black"
-                            : "border-zinc-600 bg-zinc-900 text-transparent hover:border-emerald-400"
+                            ? "bg-violet-600 text-white"
+                            : "border border-zinc-600 bg-zinc-900 text-transparent"
                         }`}
                       >
                         {hw.completed && (
-                          <Check className="w-2.5 h-2.5 sm:w-4 sm:h-4 stroke-3 animate-check-pop" />
+                          <Check className="w-3.5 h-3.5 stroke-3 animate-check-pop" />
                         )}
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[10px] sm:text-xs font-semibold text-red-400">
+                        <p className="text-[11px] font-bold text-violet-400">
                           {hw.subject}
                         </p>
                         <p
-                          className={`text-[11px] sm:text-sm wrap-break-word ${
+                          className={`text-xs sm:text-sm mt-0.5 ${
                             hw.completed
-                              ? "line-through text-emerald-400/80"
-                              : "text-white"
+                              ? "line-through text-zinc-400"
+                              : "text-zinc-100"
                           }`}
                         >
                           {hw.task}
@@ -1297,9 +1332,9 @@ function IndexPage() {
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       {hw.date && (
-                        <span className="text-[9px] sm:text-xs px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 shrink-0">
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-zinc-900 text-zinc-300 border border-white/10 tabular">
                           {hw.date}
                         </span>
                       )}
@@ -1307,18 +1342,18 @@ function IndexPage() {
                         type="button"
                         onClick={() => handleDeleteHw(hw)}
                         aria-label="Удалить домашнее задание"
-                        className="text-zinc-500 hover:text-red-400 transition p-0.5 sm:p-1 rounded-lg hover:bg-zinc-900 shrink-0"
+                        className="text-zinc-500 hover:text-red-400 transition p-1 rounded-lg"
                       >
-                        <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
                 ))}
               </div>
             )}
-          </section>
-        </div>
-      </div>
-    </>
+          </div>
+        </section>
+      </main>
+    </div>
   );
 }
