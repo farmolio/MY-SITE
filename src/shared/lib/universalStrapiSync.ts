@@ -108,8 +108,13 @@ async function resolveUniversalEndpoint(): Promise<string | null> {
 }
 
 function extractOwnerId(attrs: any): string | undefined {
-  if (attrs?.ownerId !== undefined && attrs?.ownerId !== null) {
+  if (attrs?.ownerId !== undefined && attrs?.ownerId !== null && attrs?.ownerId !== "") {
     return String(attrs.ownerId);
+  }
+  const upRel =
+    attrs?.users_permissions_user?.data ?? attrs?.users_permissions_user;
+  if (upRel?.id !== undefined && upRel?.id !== null) {
+    return String(upRel.id);
   }
   const rel = attrs?.user?.data ?? attrs?.user;
   if (rel?.id !== undefined && rel?.id !== null) {
@@ -186,13 +191,21 @@ export async function upsertAccountRecord<T extends { id: string }>(
   if (!endpoint) return null;
 
   const target = meta?.cloudDocumentId ?? meta?.cloudId;
-  const bodyData = {
+  const numericOwnerId = Number(ownerId);
+
+  const bodyData: Record<string, any> = {
     scope,
     recordId: record.id,
     ownerId: String(ownerId),
     payload: record,
     updatedat: new Date().toISOString(),
   };
+
+  // Передаём связь только если в схеме есть поле users_permissions_user;
+  // если в Strapi такого поля нет — удалите эти 3 строки, чтобы не получить 400.
+  if (Number.isInteger(numericOwnerId) && numericOwnerId > 0) {
+    bodyData.users_permissions_user = numericOwnerId;
+  }
 
   try {
     if (target) {
