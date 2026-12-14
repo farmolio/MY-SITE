@@ -13,7 +13,7 @@ export interface UniversalCloudRecord<T = Record<string, any>> {
   scope: string; // например: "growth_plans", "growth_sessions", "tasks", "notes", "calendar"
   ownerId: string;
   payload: T;
-  updatedAt: string;
+  updatedat: string;
 }
 
 const UNIVERSAL_ENDPOINTS = [
@@ -192,7 +192,7 @@ export async function upsertAccountRecord<T extends { id: string }>(
     ownerId: String(ownerId),
     user: Number(ownerId) || ownerId,
     payload: record,
-    updatedAt: new Date().toISOString(),
+    updatedat: new Date().toISOString(),
   };
 
   try {
