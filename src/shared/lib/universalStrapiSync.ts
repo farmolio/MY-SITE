@@ -190,7 +190,6 @@ export async function upsertAccountRecord<T extends { id: string }>(
     scope,
     recordId: record.id,
     ownerId: String(ownerId),
-    user: Number(ownerId) || ownerId,
     payload: record,
     updatedat: new Date().toISOString(),
   };
