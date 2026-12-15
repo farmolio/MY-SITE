@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { GuestWelcomeGuide } from "../shared/ui/GuestWelcomeGuide";
 import { Header } from "../shared/ui/header";
 import { DailyProgressPhotos } from "../shared/ui/DailyProgressPhotos";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -482,6 +483,7 @@ function IndexPage() {
 
   useEffect(() => {
     if (!authed) return;
+
     loadAllData();
 
     const handleRefresh = () => {
@@ -558,23 +560,9 @@ function IndexPage() {
 
   if (!authed) {
     return (
-      <div className="min-h-screen pb-28 px-4 pt-20">
+      <div className="min-h-screen select-none">
         <Header />
-        <div className="surface-card max-w-md mx-auto rounded-2xl p-6 text-center space-y-4">
-          <span className="text-[11px] font-mono uppercase tracking-widest text-violet-400">
-            AUTH REQUIRED
-          </span>
-          <h1 className="text-xl font-extrabold text-red-400">Доступ закрыт</h1>
-          <p className="text-xs text-zinc-400">
-            Войди в свой аккаунт, чтобы видеть расписание, задачи и домашку.
-          </p>
-          <Link
-            to="/profile"
-            className="inline-block rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-red-950/60 transition"
-          >
-            Перейти в профиль
-          </Link>
-        </div>
+        <GuestWelcomeGuide />
       </div>
     );
   }

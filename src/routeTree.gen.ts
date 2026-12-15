@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CalendarIOSRouteImport } from './routes/calendarIOS'
 import { Route as GrowthRouteImport } from './routes/growth'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SchoolRouteImport } from './routes/school'
 
@@ -30,6 +31,11 @@ const GrowthRoute = GrowthRouteImport.update({
   path: '/growth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -45,6 +51,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/calendarIOS': typeof CalendarIOSRoute
   '/growth': typeof GrowthRoute
+  '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/school': typeof SchoolRoute
 }
@@ -52,6 +59,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/calendarIOS': typeof CalendarIOSRoute
   '/growth': typeof GrowthRoute
+  '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/school': typeof SchoolRoute
 }
@@ -60,21 +68,31 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/calendarIOS': typeof CalendarIOSRoute
   '/growth': typeof GrowthRoute
+  '/login': typeof LoginRoute
   '/profile': typeof ProfileRoute
   '/school': typeof SchoolRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/calendarIOS' | '/growth' | '/profile' | '/school'
+  fullPaths:
+    '/' | '/calendarIOS' | '/growth' | '/login' | '/profile' | '/school'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/calendarIOS' | '/growth' | '/profile' | '/school'
-  id: '__root__' | '/' | '/calendarIOS' | '/growth' | '/profile' | '/school'
+  to: '/' | '/calendarIOS' | '/growth' | '/login' | '/profile' | '/school'
+  id:
+    | '__root__'
+    | '/'
+    | '/calendarIOS'
+    | '/growth'
+    | '/login'
+    | '/profile'
+    | '/school'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CalendarIOSRoute: typeof CalendarIOSRoute
   GrowthRoute: typeof GrowthRoute
+  LoginRoute: typeof LoginRoute
   ProfileRoute: typeof ProfileRoute
   SchoolRoute: typeof SchoolRoute
 }
@@ -102,6 +120,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GrowthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile': {
       id: '/profile'
       path: '/profile'
@@ -123,6 +148,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CalendarIOSRoute: CalendarIOSRoute,
   GrowthRoute: GrowthRoute,
+  LoginRoute: LoginRoute,
   ProfileRoute: ProfileRoute,
   SchoolRoute: SchoolRoute,
 }

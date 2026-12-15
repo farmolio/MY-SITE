@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
-import { LogIn, LogOut, ShieldCheck, UserCheck } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import { Header } from "../shared/ui/header";
 import { API_URL } from "../shared/lib/calendarSync";
 
@@ -20,17 +20,15 @@ const USER_STORAGE_KEY = "personal_hub_strapi_user";
 function ProfilePage() {
   const [user, setUser] = useState<StrapiUser | null>(null);
   const [loading, setLoading] = useState(true);
-  const [identifier, setIdentifier] = useState("");
-  const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     const checkAuth = async () => {
       const token = localStorage.getItem(TOKEN_STORAGE_KEY);
       let cachedUser: StrapiUser | null = null;
       try {
-        cachedUser = JSON.parse(localStorage.getItem(USER_STORAGE_KEY) || "null");
+        cachedUser = JSON.parse(
+          localStorage.getItem(USER_STORAGE_KEY) || "null",
+        );
       } catch {
         cachedUser = null;
       }
@@ -71,43 +69,7 @@ function ProfilePage() {
     checkAuth();
   }, []);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg("");
-    setSubmitting(true);
-
-    try {
-      const res = await fetch(`${API_URL}/api/auth/local`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifier: identifier.trim(),
-          password,
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (!res.ok || !data?.jwt || !data?.user) {
-        setErrorMsg(
-          data?.error?.message || "Неверный логин/email или пароль.",
-        );
-        return;
-      }
-
-      localStorage.setItem(TOKEN_STORAGE_KEY, data.jwt);
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
-      setUser(data.user);
-      setPassword("");
-    } catch {
-      setErrorMsg("Нет связи со Strapi. Проверь, запущен ли сервер.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleLogout = () => {
-    setErrorMsg("");
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
     setUser(null);
@@ -176,46 +138,17 @@ function ProfilePage() {
               </button>
             </div>
           ) : (
-            <form onSubmit={handleLogin} className="space-y-3.5">
-              <div>
-                <label className="block text-xs text-zinc-300 mb-1">
-                  Email или логин
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="Логин или email из Strapi"
-                  className="w-full rounded-xl border border-white/10 bg-black/70 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-300 mb-1">
-                  Пароль
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-white/10 bg-black/70 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500"
-                />
-              </div>
-
-              {errorMsg && <p className="text-xs text-red-400">{errorMsg}</p>}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-lg shadow-red-950/60 transition"
+            <div className="flex flex-col items-center gap-3.5 text-center">
+              <p className="text-xs sm:text-sm font-bold text-white truncate">
+                Вы не вошли в аккаунт
+              </p>
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-violet-950/60 transition shrink-0"
               >
-                <LogIn className="w-4 h-4" />
-                <span>{submitting ? "Входим..." : "Войти"}</span>
-              </button>
-            </form>
+                Войти или Зарегистрироваться
+              </Link>
+            </div>
           )}
         </section>
       </main>
