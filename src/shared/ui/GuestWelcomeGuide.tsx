@@ -15,8 +15,8 @@ import {
   UserPlus,
 } from "lucide-react";
 
-const AUTHOR_PHONE = "+7 (700) 000-00-00"; // Замени на свой номер
-const AUTHOR_PHONE_RAW = "+77000000000";
+const AUTHOR_PHONE = "+7 (706) 620-45-25"; // Замени на свой номер
+const AUTHOR_PHONE_RAW = "+77066204525";
 const KASPI_NOTE = "Kaspi Gold / перевод по номеру выше";
 
 export function GuestWelcomeGuide() {
