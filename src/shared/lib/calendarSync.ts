@@ -1,5 +1,4 @@
 import {
-  attachOwnerTag,
   belongsToCurrentUser,
   extractOwnerTag,
   readUserData,
