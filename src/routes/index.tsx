@@ -19,12 +19,21 @@ import {
   createOrUpdateCalendarEvent,
   deleteCalendarEventById,
   fetchHomeworkCollection,
+  getCurrentUserIdSync,
   getStrapiAuthHeaders,
   getTodayIso,
   isUserAuthenticated,
   toIsoDate,
   toggleCalendarEventCompleted,
 } from "../shared/lib/calendarSync";
+import {
+  belongsToCurrentUser,
+  extractOwnerTag,
+  readUserData,
+  resolveStrapiAccount,
+  writeUserData,
+  type StrapiAccount,
+} from "../shared/lib/accountCloud";
 
 export const Route = createFileRoute("/")({
   component: IndexPage,
@@ -34,6 +43,7 @@ interface TaskItem {
   id: string | number;
   documentId?: string;
   calendarId?: string;
+  ownerId?: string;
   name: string;
   description: string;
   day: number;
@@ -47,6 +57,7 @@ interface DailyTaskItem {
   id: string | number;
   documentId?: string;
   calendarId?: string;
+  ownerId?: string;
   title: string;
   day: number;
   month: number;
@@ -58,6 +69,7 @@ interface HomeworkItem {
   id: string | number;
   documentId?: string;
   calendarId?: string;
+  ownerId?: string;
   subject: string;
   task: string;
   date: string;
@@ -110,6 +122,12 @@ function pluralDayWord(days: number): string {
 function IndexPage() {
   const authed = isUserAuthenticated();
   const [todayIso, setTodayIso] = useState(() => getTodayIso());
+  const [account, setAccount] = useState<StrapiAccount | null>(() => {
+    const uid = getCurrentUserIdSync();
+    return uid ? { id: uid } : null;
+  });
+
+  const activeUserId = account?.id ?? getCurrentUserIdSync();
 
   const today = useMemo(() => {
     const [y, m, d] = todayIso.split("-").map(Number);
@@ -137,30 +155,32 @@ function IndexPage() {
   const [isOnline, setIsOnline] = useState(false);
 
   const [streakStartIso, setStreakStartIso] = useState(() =>
-    normalizeStartIso(localStorage.getItem(STORAGE_STREAK_KEY)),
+    normalizeStartIso(readUserData<string | null>(STORAGE_STREAK_KEY, activeUserId, null)),
   );
   const [hasTodayPhoto, setHasTodayPhoto] = useState(false);
-  const [closedDays, setClosedDays] = useState<string[]>(() => {
-    try {
-      const parsed = JSON.parse(
-        localStorage.getItem(STORAGE_CLOSED_DAYS_KEY) || "[]",
-      );
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [closedDays, setClosedDays] = useState<string[]>(() =>
+    readUserData<string[]>(STORAGE_CLOSED_DAYS_KEY, activeUserId, []),
+  );
 
   const [relapseReason, setRelapseReason] = useState("");
   const [relapses, setRelapses] = useState<
     Array<{ date: string; reason: string }>
-  >(() => {
-    try {
-      return JSON.parse(localStorage.getItem(STORAGE_RELAPSES_KEY) || "[]");
-    } catch {
-      return [];
-    }
-  });
+  >(() => readUserData<Array<{ date: string; reason: string }>>(STORAGE_RELAPSES_KEY, activeUserId, []));
+
+  useEffect(() => {
+    const uid = account?.id ?? getCurrentUserIdSync();
+    setStreakStartIso(
+      normalizeStartIso(readUserData<string | null>(STORAGE_STREAK_KEY, uid, null)),
+    );
+    setClosedDays(readUserData<string[]>(STORAGE_CLOSED_DAYS_KEY, uid, []));
+    setRelapses(
+      readUserData<Array<{ date: string; reason: string }>>(
+        STORAGE_RELAPSES_KEY,
+        uid,
+        [],
+      ),
+    );
+  }, [account?.id]);
 
   const isTodayClosed = closedDays.includes(todayIso);
 
@@ -181,15 +201,15 @@ function IndexPage() {
     };
   }, [streakStartIso, todayIso, isTodayClosed]);
 
-  const saveLocalTasks = (items: TaskItem[]) =>
-    localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(items));
-  const saveLocalDaily = (items: DailyTaskItem[]) =>
-    localStorage.setItem(STORAGE_DAILY_KEY, JSON.stringify(items));
-  const saveLocalHw = (items: HomeworkItem[]) =>
-    localStorage.setItem(STORAGE_HOMEWORK_KEY, JSON.stringify(items));
+  const saveLocalTasks = (items: TaskItem[], uid?: string) =>
+    writeUserData(STORAGE_TASKS_KEY, uid ?? activeUserId, items);
+  const saveLocalDaily = (items: DailyTaskItem[], uid?: string) =>
+    writeUserData(STORAGE_DAILY_KEY, uid ?? activeUserId, items);
+  const saveLocalHw = (items: HomeworkItem[], uid?: string) =>
+    writeUserData(STORAGE_HOMEWORK_KEY, uid ?? activeUserId, items);
 
   const rolloverDaily = useCallback(
-    (items: DailyTaskItem[], activeIso = todayIso): DailyTaskItem[] => {
+    (items: DailyTaskItem[], activeIso = todayIso, uid?: string): DailyTaskItem[] => {
       const [ay, am, ad] = activeIso.split("-").map(Number);
       const result = [...items];
       const templates = new Map<string, DailyTaskItem>();
@@ -210,6 +230,7 @@ function IndexPage() {
         if (!hasToday) {
           result.unshift({
             id: `daily-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            ownerId: uid ?? tpl.ownerId,
             title: tpl.title,
             day: ad,
             month: am,
@@ -228,43 +249,44 @@ function IndexPage() {
     setTodayIso((prev) => (prev === freshIso ? prev : freshIso));
     const [fy, fm, fd] = freshIso.split("-").map(Number);
 
-    let localTasks: TaskItem[] = [];
-    let localDaily: DailyTaskItem[] = [];
-    let localHw: HomeworkItem[] = [];
+    const acc = await resolveStrapiAccount();
+    setAccount(acc);
+    const uid = acc?.id;
+    if (!uid) {
+      setIsOnline(false);
+      setStatusNote("Нет аккаунта");
+      return;
+    }
 
-    try {
-      localTasks = JSON.parse(localStorage.getItem(STORAGE_TASKS_KEY) || "[]");
-    } catch {}
-    try {
-      localDaily = JSON.parse(localStorage.getItem(STORAGE_DAILY_KEY) || "[]");
-    } catch {}
-    try {
-      localHw = JSON.parse(localStorage.getItem(STORAGE_HOMEWORK_KEY) || "[]");
-    } catch {}
+    const localTasks = readUserData<TaskItem[]>(STORAGE_TASKS_KEY, uid, []);
+    const localDaily = readUserData<DailyTaskItem[]>(STORAGE_DAILY_KEY, uid, []);
+    const localHw = readUserData<HomeworkItem[]>(STORAGE_HOMEWORK_KEY, uid, []);
 
     if (localTasks.length) setTasks(localTasks);
     if (localHw.length) setHomeworks(localHw);
 
-    const rolled = rolloverDaily(localDaily, freshIso);
+    const rolled = rolloverDaily(localDaily, freshIso, uid);
     if (rolled.length) {
       setDailyTasks(rolled);
-      saveLocalDaily(rolled);
+      saveLocalDaily(rolled, uid);
     }
+
+    const ownerFilter = `filters[ownerId][$eq]=${encodeURIComponent(uid)}`;
 
     try {
       const headers = getStrapiAuthHeaders(true);
       const [hwResult, tasksRes, dailyRes, closuresRes] = await Promise.all([
-        fetchHomeworkCollection("pagination[pageSize]=100"),
-        fetch(`${API_URL}/api/tasks?pagination[pageSize]=100`, {
+        fetchHomeworkCollection("pagination[pageSize]=100", uid),
+        fetch(`${API_URL}/api/tasks?${ownerFilter}&pagination[pageSize]=100`, {
           headers,
           cache: "no-store",
         }),
-        fetch(`${API_URL}/api/daily-tasks?pagination[pageSize]=100`, {
+        fetch(`${API_URL}/api/daily-tasks?${ownerFilter}&pagination[pageSize]=100`, {
           headers,
           cache: "no-store",
         }),
         fetch(
-          `${API_URL}/api/day-closures?sort[0]=createdAt:desc&pagination[limit]=10`,
+          `${API_URL}/api/day-closures?${ownerFilter}&sort[0]=createdAt:desc&pagination[limit]=10`,
           {
             headers,
             cache: "no-store",
@@ -277,17 +299,23 @@ function IndexPage() {
 
       if (closuresRes?.ok) {
         const cJson = await closuresRes.json().catch(() => null);
-        if (Array.isArray(cJson?.data) && cJson.data.length > 0) {
-          const latestAttrs = cJson.data[0]?.attributes ?? cJson.data[0] ?? {};
+        const ownedClosures = Array.isArray(cJson?.data)
+          ? cJson.data.filter((item: any) =>
+              belongsToCurrentUser(item?.attributes ?? item, uid, ["reason"]),
+            )
+          : [];
+
+        if (ownedClosures.length > 0) {
+          const latestAttrs = ownedClosures[0]?.attributes ?? ownedClosures[0] ?? {};
           const remoteStart = normalizeStartIso(
             latestAttrs.startDate || latestAttrs.streakStartIso || null,
           );
           if (remoteStart) {
             setStreakStartIso(remoteStart);
-            localStorage.setItem(STORAGE_STREAK_KEY, remoteStart);
+            writeUserData(STORAGE_STREAK_KEY, uid, remoteStart);
           }
 
-          const remoteClosed = cJson.data
+          const remoteClosed = ownedClosures
             .map((item: any) => {
               const a = item?.attributes ?? item ?? {};
               if (a.resetToday) return null;
@@ -298,10 +326,7 @@ function IndexPage() {
           if (remoteClosed.includes(freshIso)) {
             setClosedDays((prev) => {
               const next = Array.from(new Set([freshIso, ...prev]));
-              localStorage.setItem(
-                STORAGE_CLOSED_DAYS_KEY,
-                JSON.stringify(next),
-              );
+              writeUserData(STORAGE_CLOSED_DAYS_KEY, uid, next);
               return next;
             });
           } else if (
@@ -310,10 +335,7 @@ function IndexPage() {
           ) {
             setClosedDays((prev) => {
               const next = prev.filter((d) => d !== freshIso);
-              localStorage.setItem(
-                STORAGE_CLOSED_DAYS_KEY,
-                JSON.stringify(next),
-              );
+              writeUserData(STORAGE_CLOSED_DAYS_KEY, uid, next);
               return next;
             });
           }
@@ -323,25 +345,30 @@ function IndexPage() {
       if (hwResult.res?.ok) {
         const json = await hwResult.res.json();
         if (Array.isArray(json?.data)) {
-          const mapped = json.data.map((item: any) => {
-            const a = item.attributes ?? item;
-            const match = localHw.find(
-              (h) =>
-                (item.documentId && h.documentId === item.documentId) ||
-                h.id === item.id,
-            );
-            return {
-              id: item.id,
-              documentId: item.documentId,
-              calendarId: match?.calendarId,
-              subject: a.subject ?? "Предмет",
-              task: a.Task ?? a.task ?? "Задание",
-              date: a.date ?? "",
-              completed: Boolean(a.completed ?? match?.completed),
-            };
-          });
+          const mapped = json.data
+            .filter((item: any) =>
+              belongsToCurrentUser(item?.attributes ?? item, uid, ["Task", "task", "subject"]),
+            )
+            .map((item: any) => {
+              const a = item.attributes ?? item;
+              const match = localHw.find(
+                (h) =>
+                  (item.documentId && h.documentId === item.documentId) ||
+                  h.id === item.id,
+              );
+              return {
+                id: item.id,
+                documentId: item.documentId,
+                calendarId: match?.calendarId,
+                ownerId: uid,
+                subject: extractOwnerTag(a.subject ?? "Предмет").cleanText,
+                task: extractOwnerTag(a.Task ?? a.task ?? "Задание").cleanText,
+                date: a.date ?? "",
+                completed: Boolean(a.completed ?? match?.completed),
+              };
+            });
           setHomeworks(mapped);
-          saveLocalHw(mapped);
+          saveLocalHw(mapped, uid);
           ok = true;
         }
       }
@@ -349,31 +376,36 @@ function IndexPage() {
       if (tasksRes.ok) {
         const json = await tasksRes.json();
         if (Array.isArray(json?.data)) {
-          const mapped = json.data.map((item: any) => {
-            const a = item.attributes ?? item;
-            const match = localTasks.find(
-              (t) =>
-                (item.documentId && t.documentId === item.documentId) ||
-                t.id === item.id,
-            );
-            const rawTitle = a.Title ?? a.title ?? "";
-            const rawCategory = a.category ?? "";
-            return {
-              id: item.id,
-              documentId: item.documentId,
-              calendarId: match?.calendarId,
-              name: rawCategory || rawTitle || "Без названия",
-              description: rawCategory ? rawTitle : "",
-              day: Number(a.day ?? match?.day ?? fd),
-              month: Number(a.month ?? match?.month ?? fm),
-              year: Number(a.year ?? match?.year ?? fy),
-              time: a.time || match?.time || "12:00",
-              completed: Boolean(a.completed),
-            };
-          });
+          const mapped = json.data
+            .filter((item: any) =>
+              belongsToCurrentUser(item?.attributes ?? item, uid, ["Title", "title", "category"]),
+            )
+            .map((item: any) => {
+              const a = item.attributes ?? item;
+              const match = localTasks.find(
+                (t) =>
+                  (item.documentId && t.documentId === item.documentId) ||
+                  t.id === item.id,
+              );
+              const rawTitle = extractOwnerTag(a.Title ?? a.title ?? "").cleanText;
+              const rawCategory = extractOwnerTag(a.category ?? "").cleanText;
+              return {
+                id: item.id,
+                documentId: item.documentId,
+                calendarId: match?.calendarId,
+                ownerId: uid,
+                name: rawCategory || rawTitle || "Без названия",
+                description: rawCategory ? rawTitle : "",
+                day: Number(a.day ?? match?.day ?? fd),
+                month: Number(a.month ?? match?.month ?? fm),
+                year: Number(a.year ?? match?.year ?? fy),
+                time: a.time || match?.time || "12:00",
+                completed: Boolean(a.completed),
+              };
+            });
           if (mapped.length || !localTasks.length) {
             setTasks(mapped);
-            saveLocalTasks(mapped);
+            saveLocalTasks(mapped, uid);
           }
           ok = true;
         }
@@ -382,33 +414,38 @@ function IndexPage() {
       if (dailyRes.ok) {
         const json = await dailyRes.json();
         if (Array.isArray(json?.data)) {
-          const mapped: DailyTaskItem[] = json.data.map((item: any) => {
-            const a = item.attributes ?? item;
-            const docId = item.documentId ?? a.documentId;
-            const title = a.title ?? a.Title ?? "Без названия";
-            const day = Number(a.day ?? fd);
-            const month = Number(a.month ?? fm);
-            const year = Number(a.year ?? fy);
-            const match = rolled.find(
-              (d) =>
-                (docId && d.documentId === docId) ||
-                String(d.id) === String(item.id) ||
-                (d.title === title &&
-                  d.day === day &&
-                  d.month === month &&
-                  d.year === year),
-            );
-            return {
-              id: item.id,
-              documentId: docId,
-              calendarId: match?.calendarId,
-              title,
-              day,
-              month,
-              year,
-              completed: Boolean(a.completed),
-            };
-          });
+          const mapped: DailyTaskItem[] = json.data
+            .filter((item: any) =>
+              belongsToCurrentUser(item?.attributes ?? item, uid, ["title", "Title"]),
+            )
+            .map((item: any) => {
+              const a = item.attributes ?? item;
+              const docId = item.documentId ?? a.documentId;
+              const title = extractOwnerTag(a.title ?? a.Title ?? "Без названия").cleanText;
+              const day = Number(a.day ?? fd);
+              const month = Number(a.month ?? fm);
+              const year = Number(a.year ?? fy);
+              const match = rolled.find(
+                (d) =>
+                  (docId && d.documentId === docId) ||
+                  String(d.id) === String(item.id) ||
+                  (d.title === title &&
+                    d.day === day &&
+                    d.month === month &&
+                    d.year === year),
+              );
+              return {
+                id: item.id,
+                documentId: docId,
+                calendarId: match?.calendarId,
+                ownerId: uid,
+                title,
+                day,
+                month,
+                year,
+                completed: Boolean(a.completed),
+              };
+            });
 
           const deduped = mapped.filter(
             (item: DailyTaskItem, idx: number, arr: DailyTaskItem[]) => {
@@ -424,6 +461,7 @@ function IndexPage() {
           let final = rolloverDaily(
             deduped.length ? deduped : rolled,
             freshIso,
+            uid,
           );
 
           const unsynced = final.filter(
@@ -447,6 +485,7 @@ function IndexPage() {
                     month: item.month,
                     year: item.year,
                     completed: item.completed,
+                    ownerId: String(uid),
                   },
                 }),
               });
@@ -460,6 +499,7 @@ function IndexPage() {
                         ...t,
                         id: created.id ?? t.id,
                         documentId: created.documentId ?? attrs.documentId,
+                        ownerId: uid,
                       }
                     : t,
                 );
@@ -468,16 +508,16 @@ function IndexPage() {
           }
 
           setDailyTasks(final);
-          saveLocalDaily(final);
+          saveLocalDaily(final, uid);
           ok = true;
         }
       }
 
       setIsOnline(ok);
-      setStatusNote(ok ? "Strapi Live" : "Локально");
+      setStatusNote(ok ? `Strapi · ID ${uid}` : `Локально · ID ${uid}`);
     } catch {
       setIsOnline(false);
-      setStatusNote("Локально");
+      setStatusNote(`Локально · ID ${uid}`);
     }
   }, [rolloverDaily]);
 
@@ -572,6 +612,10 @@ function IndexPage() {
     const cleanName = taskName.trim();
     const cleanDescription = taskDescription.trim();
     if ((!cleanName && !cleanDescription) || isAddingTask) return;
+
+    const uid = activeUserId ?? (await resolveStrapiAccount())?.id;
+    if (!uid) return;
+
     setIsAddingTask(true);
 
     const finalName = cleanName || "Задача";
@@ -594,6 +638,7 @@ function IndexPage() {
     const temp: TaskItem = {
       id: `task-local-${Date.now()}`,
       calendarId,
+      ownerId: uid,
       name: finalName,
       description: cleanDescription,
       day: parsed.day,
@@ -604,7 +649,7 @@ function IndexPage() {
     };
     const next = [temp, ...tasks];
     setTasks(next);
-    saveLocalTasks(next);
+    saveLocalTasks(next, uid);
     setTaskName("");
     setTaskDescription("");
 
@@ -622,6 +667,7 @@ function IndexPage() {
             time: temp.time,
             completed: false,
             repeatDaily: false,
+            ownerId: String(uid),
           },
         }),
       });
@@ -634,11 +680,12 @@ function IndexPage() {
                   ...i,
                   id: created.data.id,
                   documentId: created.data.documentId,
+                  ownerId: uid,
                 }
               : i,
           );
           setTasks(updated);
-          saveLocalTasks(updated);
+          saveLocalTasks(updated, uid);
         }
       }
     } catch {}
@@ -651,7 +698,7 @@ function IndexPage() {
       i.id === task.id ? { ...i, completed: nextCompleted } : i,
     );
     setTasks(next);
-    saveLocalTasks(next);
+    saveLocalTasks(next, activeUserId);
     await toggleCalendarEventCompleted(task.calendarId, nextCompleted);
 
     const id = task.documentId ?? task.id;
@@ -661,7 +708,12 @@ function IndexPage() {
       await fetch(`${API_URL}/api/tasks/${id}`, {
         method: "PUT",
         headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
+        body: JSON.stringify({
+          data: {
+            completed: nextCompleted,
+            ...(activeUserId ? { ownerId: String(activeUserId) } : {}),
+          },
+        }),
       });
     } catch {}
   };
@@ -669,7 +721,7 @@ function IndexPage() {
   const handleDeleteTask = async (task: TaskItem) => {
     const next = tasks.filter((i) => i.id !== task.id);
     setTasks(next);
-    saveLocalTasks(next);
+    saveLocalTasks(next, activeUserId);
     await deleteCalendarEventById(task.calendarId);
 
     const id = task.documentId ?? task.id;
@@ -687,6 +739,10 @@ function IndexPage() {
     e.preventDefault();
     const trimmed = dailyTitle.trim();
     if (!trimmed || isAddingDaily) return;
+
+    const uid = activeUserId ?? (await resolveStrapiAccount())?.id;
+    if (!uid) return;
+
     setIsAddingDaily(true);
 
     const calendarId = await createOrUpdateCalendarEvent({
@@ -700,6 +756,7 @@ function IndexPage() {
     const temp: DailyTaskItem = {
       id: `daily-local-${Date.now()}`,
       calendarId,
+      ownerId: uid,
       title: trimmed,
       day: today.day,
       month: today.month,
@@ -708,7 +765,7 @@ function IndexPage() {
     };
     const next = [temp, ...dailyTasks];
     setDailyTasks(next);
-    saveLocalDaily(next);
+    saveLocalDaily(next, uid);
     setDailyTitle("");
 
     try {
@@ -722,6 +779,7 @@ function IndexPage() {
             month: temp.month,
             year: temp.year,
             completed: false,
+            ownerId: String(uid),
           },
         }),
       });
@@ -734,11 +792,12 @@ function IndexPage() {
                   ...i,
                   id: created.data.id,
                   documentId: created.data.documentId,
+                  ownerId: uid,
                 }
               : i,
           );
           setDailyTasks(updated);
-          saveLocalDaily(updated);
+          saveLocalDaily(updated, uid);
         }
       }
     } catch {}
@@ -751,7 +810,7 @@ function IndexPage() {
       i.id === item.id ? { ...i, completed: nextCompleted } : i,
     );
     setDailyTasks(next);
-    saveLocalDaily(next);
+    saveLocalDaily(next, activeUserId);
     await toggleCalendarEventCompleted(item.calendarId, nextCompleted);
 
     const id = item.documentId ?? item.id;
@@ -764,7 +823,12 @@ function IndexPage() {
       await fetch(`${API_URL}/api/daily-tasks/${id}`, {
         method: "PUT",
         headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
+        body: JSON.stringify({
+          data: {
+            completed: nextCompleted,
+            ...(activeUserId ? { ownerId: String(activeUserId) } : {}),
+          },
+        }),
       });
     } catch {}
   };
@@ -772,7 +836,7 @@ function IndexPage() {
   const handleDeleteDaily = async (item: DailyTaskItem) => {
     const next = dailyTasks.filter((i) => i.id !== item.id);
     setDailyTasks(next);
-    saveLocalDaily(next);
+    saveLocalDaily(next, activeUserId);
     await deleteCalendarEventById(item.calendarId);
 
     const id = item.documentId ?? item.id;
@@ -795,7 +859,7 @@ function IndexPage() {
       i.id === hw.id ? { ...i, completed: nextCompleted } : i,
     );
     setHomeworks(next);
-    saveLocalHw(next);
+    saveLocalHw(next, activeUserId);
     await toggleCalendarEventCompleted(hw.calendarId, nextCompleted);
 
     const id = hw.documentId ?? hw.id;
@@ -805,7 +869,12 @@ function IndexPage() {
       await fetch(`${API_URL}/api/${hwEndpoint}/${id}`, {
         method: "PUT",
         headers: getStrapiAuthHeaders(true),
-        body: JSON.stringify({ data: { completed: nextCompleted } }),
+        body: JSON.stringify({
+          data: {
+            completed: nextCompleted,
+            ...(activeUserId ? { ownerId: String(activeUserId) } : {}),
+          },
+        }),
       });
     } catch {}
   };
@@ -813,7 +882,7 @@ function IndexPage() {
   const handleDeleteHw = async (hw: HomeworkItem) => {
     const next = homeworks.filter((i) => i.id !== hw.id);
     setHomeworks(next);
-    saveLocalHw(next);
+    saveLocalHw(next, activeUserId);
     await deleteCalendarEventById(hw.calendarId);
 
     const id = hw.documentId ?? hw.id;
@@ -828,6 +897,7 @@ function IndexPage() {
   };
 
   const handleRelapseReset = async () => {
+    const uid = activeUserId ?? (await resolveStrapiAccount())?.id;
     const reason = relapseReason.trim() || "Срыв режима";
     const entry = {
       date: new Date().toLocaleDateString("ru-RU"),
@@ -838,9 +908,11 @@ function IndexPage() {
     setStreakStartIso(todayIso);
     setClosedDays([]);
     setRelapseReason("");
-    localStorage.setItem(STORAGE_STREAK_KEY, todayIso);
-    localStorage.setItem(STORAGE_RELAPSES_KEY, JSON.stringify(nextRelapses));
-    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify([]));
+    writeUserData(STORAGE_STREAK_KEY, uid, todayIso);
+    writeUserData(STORAGE_RELAPSES_KEY, uid, nextRelapses);
+    writeUserData(STORAGE_CLOSED_DAYS_KEY, uid, []);
+
+    if (!uid) return;
 
     try {
       await fetch(`${API_URL}/api/day-closures`, {
@@ -855,6 +927,7 @@ function IndexPage() {
             resetToday: true,
             reason,
             streakDays: 0,
+            ownerId: String(uid),
           },
         }),
       });
@@ -863,9 +936,12 @@ function IndexPage() {
 
   const handleCloseToday = async () => {
     if (!isDayReadyToClose || isTodayClosed) return;
+    const uid = activeUserId ?? (await resolveStrapiAccount())?.id;
     const nextClosed = [todayIso, ...closedDays];
     setClosedDays(nextClosed);
-    localStorage.setItem(STORAGE_CLOSED_DAYS_KEY, JSON.stringify(nextClosed));
+    writeUserData(STORAGE_CLOSED_DAYS_KEY, uid, nextClosed);
+
+    if (!uid) return;
 
     try {
       await fetch(`${API_URL}/api/day-closures`, {
@@ -881,6 +957,7 @@ function IndexPage() {
             habitsCount: completedDailyCount,
             totalHabits: todayDaily.length,
             streakDays: displayDays + 1,
+            ownerId: String(uid),
           },
         }),
       });

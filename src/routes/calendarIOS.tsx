@@ -15,13 +15,16 @@ import { Header } from "../shared/ui/header";
 import {
   API_URL,
   deleteCalendarEventById,
+  getCurrentUserIdSync,
   getStrapiAuthHeaders,
   getTodayIso,
   loadAllCalendarItems,
+  readLocalCalendarEvents,
   toggleCalendarEventCompleted,
   writeLocalCalendarEvents,
   isUserAuthenticated,
 } from "../shared/lib/calendarSync";
+import { resolveStrapiAccount } from "../shared/lib/accountCloud";
 import type {
   CalendarCategory,
   CalendarEventRecord,
@@ -92,6 +95,10 @@ function CalendarIOSPage() {
     e.preventDefault();
     if (!newTitle.trim()) return;
 
+    const acc = await resolveStrapiAccount();
+    const userId = acc?.id ?? getCurrentUserIdSync();
+    if (!userId) return;
+
     const cleanTitle = newTitle.trim();
     const cleanLocation = newLocation.trim() || undefined;
     const cleanCategory = newCategory.trim() || "Личное";
@@ -104,6 +111,7 @@ function CalendarIOSPage() {
         location: cleanLocation,
         category: cleanCategory,
         completed: false,
+        ownerId: String(userId),
       },
     };
 
@@ -119,6 +127,7 @@ function CalendarIOSPage() {
       } else {
         const fallbackItem: CalendarEventRecord = {
           id: `cal-local-${Date.now()}`,
+          ownerId: userId,
           title: cleanTitle,
           date: selectedDate,
           time: newTime,
@@ -128,9 +137,9 @@ function CalendarIOSPage() {
           sourceType: "calendar",
           sourceEndpoint: "calendar-events",
         };
-        const next = [fallbackItem, ...events];
+        const next = [fallbackItem, ...readLocalCalendarEvents(userId)];
         setEvents(next);
-        writeLocalCalendarEvents(next);
+        writeLocalCalendarEvents(next, userId);
       }
 
       setNewTitle("");

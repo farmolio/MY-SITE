@@ -1,18 +1,30 @@
+import {
+  attachOwnerTag,
+  belongsToCurrentUser,
+  extractOwnerTag,
+  readUserData,
+  resolveStrapiAccount,
+  writeUserData,
+} from "./accountCloud";
+
 export const API_URL =
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ||
   "https://my-site-backend-feq9.onrender.com";
+
 const STORAGE_CALENDAR_KEY = "personal_hub_calendar_events_v1";
 const STORAGE_TASKS_KEY = "personal_hub_tasks_v4";
 const STORAGE_DAILY_TASKS_KEY = "personal_hub_daily_tasks_v1";
 const STORAGE_HOMEWORK_V2_KEY = "personal_hub_homework_v2";
 const STORAGE_HOMEWORK_V4_KEY = "personal_hub_homework_v4";
 const TOKEN_STORAGE_KEY = "personal_hub_strapi_jwt";
+const USER_STORAGE_KEY = "personal_hub_strapi_user";
 
 export type CalendarCategory = string;
 
 export interface CalendarEventRecord {
   id: string;
   documentId?: string;
+  ownerId?: string;
   title: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
@@ -45,6 +57,20 @@ export function getAuthToken(): string | null {
     return localStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
     return null;
+  }
+}
+
+export function getCurrentUserIdSync(): string | undefined {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (parsed?.id === undefined || parsed?.id === null || String(parsed.id) === "") {
+      return undefined;
+    }
+    return String(parsed.id);
+  } catch {
+    return undefined;
   }
 }
 
@@ -98,57 +124,54 @@ export function parseLooseDateToIso(rawDate?: string): string {
   return todayIso;
 }
 
-export function readLocalCalendarEvents(): CalendarEventRecord[] {
-  try {
-    const parsed = JSON.parse(
-      localStorage.getItem(STORAGE_CALENDAR_KEY) || "[]",
-    );
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+export function readLocalCalendarEvents(userId?: string): CalendarEventRecord[] {
+  const uid = userId ?? getCurrentUserIdSync();
+  if (!uid) return [];
+  const list = readUserData<CalendarEventRecord[]>(STORAGE_CALENDAR_KEY, uid, []);
+  return Array.isArray(list)
+    ? list.filter((ev) => !ev.ownerId || String(ev.ownerId) === String(uid))
+    : [];
 }
 
-export function writeLocalCalendarEvents(events: CalendarEventRecord[]): void {
-  try {
-    localStorage.setItem(STORAGE_CALENDAR_KEY, JSON.stringify(events));
-  } catch {
-    // Игнорируем ошибку локального хранилища
-  }
+export function writeLocalCalendarEvents(events: CalendarEventRecord[], userId?: string): void {
+  const uid = userId ?? getCurrentUserIdSync();
+  if (!uid) return;
+  writeUserData(STORAGE_CALENDAR_KEY, uid, events);
 }
 
-function readLocalArray(key: string): any[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function withOwnerQuery(baseQuery: string, userId?: string): string {
+  if (!userId) return baseQuery;
+  const ownerParam = `filters[ownerId][$eq]=${encodeURIComponent(String(userId))}`;
+  return baseQuery ? `${ownerParam}&${baseQuery}` : ownerParam;
 }
 
-export async function fetchHomeworkCollection(query = ""): Promise<{
+export async function fetchHomeworkCollection(
+  query = "",
+  userId?: string,
+): Promise<{
   res: Response | null;
   endpoint: "school-homeworks" | "school-grades";
 }> {
-  const suffix = query ? `?${query}` : "";
+  const resolvedUserId = userId ?? (await resolveStrapiAccount())?.id ?? getCurrentUserIdSync();
+  const fullQuery = withOwnerQuery(query, resolvedUserId);
+  const suffix = fullQuery ? `?${fullQuery}` : "";
   const headers = getStrapiAuthHeaders(false);
 
   try {
     const gradesRes = await fetch(`${API_URL}/api/school-grades${suffix}`, {
       headers,
+      cache: "no-store",
     });
     if (gradesRes.ok || gradesRes.status !== 404) {
       return { res: gradesRes, endpoint: "school-grades" };
     }
-  } catch {
-    // Пробуем запасной путь ниже
-  }
+  } catch {}
 
   try {
-    const fallbackRes = await fetch(
-      `${API_URL}/api/school-homeworks${suffix}`,
-      { headers },
-    );
+    const fallbackRes = await fetch(`${API_URL}/api/school-homeworks${suffix}`, {
+      headers,
+      cache: "no-store",
+    });
     return { res: fallbackRes, endpoint: "school-homeworks" };
   } catch {
     return { res: null, endpoint: "school-grades" };
@@ -158,17 +181,22 @@ export async function fetchHomeworkCollection(query = ""): Promise<{
 export async function createOrUpdateCalendarEvent(
   input: SyncCalendarInput,
 ): Promise<string | undefined> {
+  if (!isUserAuthenticated()) return undefined;
+
+  const account = await resolveStrapiAccount();
+  const userId = account?.id ?? getCurrentUserIdSync();
+  if (!userId) return undefined;
+
   const time = input.time || "12:00";
   const completed = Boolean(input.completed);
   const localId = input.calendarId || `cal-local-${Date.now()}`;
 
-  const currentLocal = readLocalCalendarEvents();
+  const currentLocal = readLocalCalendarEvents(userId);
   const nextLocal: CalendarEventRecord[] = [
     {
       id: localId,
-      documentId: !String(localId).startsWith("cal-local-")
-        ? localId
-        : undefined,
+      documentId: !String(localId).startsWith("cal-local-") ? localId : undefined,
+      ownerId: userId,
       title: input.title,
       date: input.date,
       time,
@@ -184,9 +212,7 @@ export async function createOrUpdateCalendarEvent(
         String(item.documentId) !== String(localId),
     ),
   ];
-  writeLocalCalendarEvents(nextLocal);
-
-  if (!isUserAuthenticated()) return localId;
+  writeLocalCalendarEvents(nextLocal, userId);
 
   const payload = {
     data: {
@@ -196,22 +222,17 @@ export async function createOrUpdateCalendarEvent(
       category: String(input.category || "Личное"),
       location: input.location || undefined,
       completed,
+      ownerId: String(userId),
     },
   };
 
   try {
-    if (
-      input.calendarId &&
-      !String(input.calendarId).startsWith("cal-local-")
-    ) {
-      const res = await fetch(
-        `${API_URL}/api/calendar-events/${input.calendarId}`,
-        {
-          method: "PUT",
-          headers: getStrapiAuthHeaders(true),
-          body: JSON.stringify(payload),
-        },
-      );
+    if (input.calendarId && !String(input.calendarId).startsWith("cal-local-")) {
+      const res = await fetch(`${API_URL}/api/calendar-events/${input.calendarId}`, {
+        method: "PUT",
+        headers: getStrapiAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
       if (res.ok) return input.calendarId;
     }
 
@@ -227,17 +248,15 @@ export async function createOrUpdateCalendarEvent(
       const savedId =
         created?.documentId || (created?.id ? String(created.id) : localId);
 
-      const updatedLocal = readLocalCalendarEvents().map((item) =>
+      const updatedLocal = readLocalCalendarEvents(userId).map((item) =>
         String(item.id) === String(localId)
-          ? { ...item, id: savedId, documentId: created?.documentId }
+          ? { ...item, id: savedId, documentId: created?.documentId, ownerId: userId }
           : item,
       );
-      writeLocalCalendarEvents(updatedLocal);
+      writeLocalCalendarEvents(updatedLocal, userId);
       return savedId;
     }
-  } catch {
-    // Сервер недоступен — остаётся локально
-  }
+  } catch {}
 
   return localId;
 }
@@ -246,17 +265,19 @@ export async function toggleCalendarEventCompleted(
   calendarId: string | undefined,
   completed: boolean,
 ): Promise<void> {
-  if (!calendarId) return;
+  if (!calendarId || !isUserAuthenticated()) return;
+  const userId = (await resolveStrapiAccount())?.id ?? getCurrentUserIdSync();
+  if (!userId) return;
 
-  const updatedLocal = readLocalCalendarEvents().map((item) =>
+  const updatedLocal = readLocalCalendarEvents(userId).map((item) =>
     String(item.id) === String(calendarId) ||
     String(item.documentId) === String(calendarId)
       ? { ...item, completed }
       : item,
   );
-  writeLocalCalendarEvents(updatedLocal);
+  writeLocalCalendarEvents(updatedLocal, userId);
 
-  if (!isUserAuthenticated() || String(calendarId).startsWith("cal-local-")) {
+  if (String(calendarId).startsWith("cal-local-")) {
     return;
   }
 
@@ -264,26 +285,26 @@ export async function toggleCalendarEventCompleted(
     await fetch(`${API_URL}/api/calendar-events/${calendarId}`, {
       method: "PUT",
       headers: getStrapiAuthHeaders(true),
-      body: JSON.stringify({ data: { completed } }),
+      body: JSON.stringify({ data: { completed, ownerId: String(userId) } }),
     });
-  } catch {
-    // Игнорируем ошибку сети
-  }
+  } catch {}
 }
 
 export async function deleteCalendarEventById(
   calendarId: string | undefined,
 ): Promise<void> {
-  if (!calendarId) return;
+  if (!calendarId || !isUserAuthenticated()) return;
+  const userId = (await resolveStrapiAccount())?.id ?? getCurrentUserIdSync();
+  if (!userId) return;
 
-  const filteredLocal = readLocalCalendarEvents().filter(
+  const filteredLocal = readLocalCalendarEvents(userId).filter(
     (item) =>
       String(item.id) !== String(calendarId) &&
       String(item.documentId) !== String(calendarId),
   );
-  writeLocalCalendarEvents(filteredLocal);
+  writeLocalCalendarEvents(filteredLocal, userId);
 
-  if (!isUserAuthenticated() || String(calendarId).startsWith("cal-local-")) {
+  if (String(calendarId).startsWith("cal-local-")) {
     return;
   }
 
@@ -292,9 +313,7 @@ export async function deleteCalendarEventById(
       method: "DELETE",
       headers: getStrapiAuthHeaders(false),
     });
-  } catch {
-    // Игнорируем ошибку сети
-  }
+  } catch {}
 }
 
 export async function loadAllCalendarItems(fallbackDate: string): Promise<{
@@ -305,11 +324,17 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     return { items: [], strapiReachable: false };
   }
 
-  const localCal = readLocalCalendarEvents();
-  const localTasks = readLocalArray(STORAGE_TASKS_KEY);
-  const localDailyTasks = readLocalArray(STORAGE_DAILY_TASKS_KEY);
-  const localHwV4 = readLocalArray(STORAGE_HOMEWORK_V4_KEY);
-  const localHwV2 = readLocalArray(STORAGE_HOMEWORK_V2_KEY);
+  const account = await resolveStrapiAccount();
+  const userId = account?.id;
+  if (!userId) {
+    return { items: [], strapiReachable: false };
+  }
+
+  const localCal = readLocalCalendarEvents(userId);
+  const localTasks = readUserData<any[]>(STORAGE_TASKS_KEY, userId, []);
+  const localDailyTasks = readUserData<any[]>(STORAGE_DAILY_TASKS_KEY, userId, []);
+  const localHwV4 = readUserData<any[]>(STORAGE_HOMEWORK_V4_KEY, userId, []);
+  const localHwV2 = readUserData<any[]>(STORAGE_HOMEWORK_V2_KEY, userId, []);
 
   let strapiCal: CalendarEventRecord[] = [];
   let strapiTasks: any[] = [];
@@ -318,13 +343,15 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   let hwEndpoint: "school-homeworks" | "school-grades" = "school-grades";
   let strapiReachable = false;
 
+  const ownerFilter = `filters[ownerId][$eq]=${encodeURIComponent(userId)}&pagination[pageSize]=100`;
+
   try {
     const headers = getStrapiAuthHeaders(false);
     const [calRes, tasksRes, dailyRes, hwResult] = await Promise.all([
-      fetch(`${API_URL}/api/calendar-events`, { headers }),
-      fetch(`${API_URL}/api/tasks`, { headers }),
-      fetch(`${API_URL}/api/daily-tasks`, { headers }),
-      fetchHomeworkCollection(),
+      fetch(`${API_URL}/api/calendar-events?${ownerFilter}`, { headers, cache: "no-store" }),
+      fetch(`${API_URL}/api/tasks?${ownerFilter}`, { headers, cache: "no-store" }),
+      fetch(`${API_URL}/api/daily-tasks?${ownerFilter}`, { headers, cache: "no-store" }),
+      fetchHomeworkCollection("pagination[pageSize]=100", userId),
     ]);
 
     hwEndpoint = hwResult.endpoint;
@@ -336,49 +363,58 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     if (calRes.ok) {
       const json = await calRes.json().catch(() => null);
       if (Array.isArray(json?.data)) {
-        strapiCal = json.data.map((item: any) => {
-          const attrs = item.attributes ?? item;
-          return {
-            id: String(attrs.documentId || item.documentId || item.id),
-            documentId: attrs.documentId || item.documentId,
-            title: attrs.title || "Событие",
-            date: attrs.date || fallbackDate,
-            time: attrs.time || "12:00",
-            location: attrs.location,
-            category: String(attrs.category || "Личное"),
-            completed: Boolean(attrs.completed),
-            sourceType: "calendar",
-            sourceId: item.id,
-            sourceDocumentId: attrs.documentId || item.documentId,
-            sourceEndpoint: "calendar-events",
-          };
-        });
+        strapiCal = json.data
+          .filter((item: any) =>
+            belongsToCurrentUser(item?.attributes ?? item, userId, ["title"]),
+          )
+          .map((item: any) => {
+            const attrs = item.attributes ?? item;
+            return {
+              id: String(attrs.documentId || item.documentId || item.id),
+              documentId: attrs.documentId || item.documentId,
+              ownerId: userId,
+              title: extractOwnerTag(attrs.title || "Событие").cleanText,
+              date: attrs.date || fallbackDate,
+              time: attrs.time || "12:00",
+              location: attrs.location,
+              category: String(attrs.category || "Личное"),
+              completed: Boolean(attrs.completed),
+              sourceType: "calendar",
+              sourceId: item.id,
+              sourceDocumentId: attrs.documentId || item.documentId,
+              sourceEndpoint: "calendar-events",
+            };
+          });
       }
     }
 
     if (tasksRes.ok) {
       const json = await tasksRes.json().catch(() => null);
       if (Array.isArray(json?.data)) {
-        strapiTasks = json.data;
+        strapiTasks = json.data.filter((item: any) =>
+          belongsToCurrentUser(item?.attributes ?? item, userId, ["Title", "title", "category"]),
+        );
       }
     }
 
     if (dailyRes.ok) {
       const json = await dailyRes.json().catch(() => null);
       if (Array.isArray(json?.data)) {
-        strapiDailyTasks = json.data;
+        strapiDailyTasks = json.data.filter((item: any) =>
+          belongsToCurrentUser(item?.attributes ?? item, userId, ["title", "Title"]),
+        );
       }
     }
 
     if (hwResult.res?.ok) {
       const json = await hwResult.res.json().catch(() => null);
       if (Array.isArray(json?.data)) {
-        strapiHw = json.data;
+        strapiHw = json.data.filter((item: any) =>
+          belongsToCurrentUser(item?.attributes ?? item, userId, ["Task", "task", "subject"]),
+        );
       }
     }
-  } catch {
-    // Strapi недоступен — работаем с локальными данными
-  }
+  } catch {}
 
   const combined: CalendarEventRecord[] = [...strapiCal];
 
@@ -392,6 +428,7 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     if (!exists) {
       combined.push({
         ...loc,
+        ownerId: userId,
         category: String(loc.category || "Личное"),
         sourceType: "calendar",
         sourceEndpoint: "calendar-events",
@@ -402,8 +439,8 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   const rawHwList = [...strapiHw, ...localHwV4, ...localHwV2];
   for (const rawHw of rawHwList) {
     const attrs = rawHw.attributes ?? rawHw;
-    const subject = attrs.subject || "Предмет";
-    const taskText = attrs.Task || attrs.task || "Задание";
+    const subject = extractOwnerTag(attrs.subject || "Предмет").cleanText;
+    const taskText = extractOwnerTag(attrs.Task || attrs.task || "Задание").cleanText;
     const title = `ДЗ (${subject}): ${taskText}`;
 
     const date =
@@ -417,6 +454,7 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     if (!exists) {
       combined.push({
         id: `hw-bridge-${rawHw.documentId || rawHw.id || title}-${date}`,
+        ownerId: userId,
         title,
         date,
         time: "12:00",
@@ -433,8 +471,9 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   const rawDailyList = [...strapiDailyTasks, ...localDailyTasks];
   for (const rawDaily of rawDailyList) {
     const attrs = rawDaily.attributes ?? rawDaily;
-    const title = attrs.title || attrs.Title || attrs.name;
-    if (!title) continue;
+    const rawTitle = attrs.title || attrs.Title || attrs.name;
+    if (!rawTitle) continue;
+    const title = extractOwnerTag(rawTitle).cleanText;
 
     const now = new Date();
     const d = Number(attrs.day ?? now.getDate());
@@ -451,6 +490,7 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     if (!exists) {
       combined.push({
         id: `daily-bridge-${rawDaily.documentId || rawDaily.id || title}-${date}`,
+        ownerId: userId,
         title,
         date,
         time: "12:00",
@@ -467,12 +507,12 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
   const rawTasksList = [...strapiTasks, ...localTasks];
   for (const rawTask of rawTasksList) {
     const attrs = rawTask.attributes ?? rawTask;
-    const rawName = attrs.category ?? rawTask.name ?? "";
-    const rawDesc = attrs.Title ?? attrs.title ?? rawTask.description ?? "";
+    const rawName = extractOwnerTag(attrs.category ?? rawTask.name ?? "").cleanText;
+    const rawDesc = extractOwnerTag(attrs.Title ?? attrs.title ?? rawTask.description ?? "").cleanText;
     const title =
       rawName && rawDesc
         ? `${rawName}: ${rawDesc}`
-        : rawName || rawDesc || attrs.name;
+        : rawName || rawDesc || extractOwnerTag(attrs.name || "").cleanText;
     if (!title) continue;
 
     const rawDateValue = attrs.date || attrs.dueDate;
@@ -494,6 +534,7 @@ export async function loadAllCalendarItems(fallbackDate: string): Promise<{
     if (!exists) {
       combined.push({
         id: `task-bridge-${rawTask.documentId || rawTask.id || title}-${date}`,
+        ownerId: userId,
         title,
         date,
         time,
