@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Header } from "../shared/ui/header";
 import {
@@ -29,11 +35,14 @@ import {
 } from "../shared/lib/trackConfig";
 import {
   getActiveStrapiAccount,
+  getCachedStrapiAccount,
+  getLastSyncError,
   pullAccountRecords,
   readScopedLocal,
   removeAccountRecord,
   upsertAccountRecord,
   writeScopedLocal,
+  type CloudMeta,
   type StrapiAccountUser,
 } from "../shared/lib/universalStrapiSync";
 
@@ -98,18 +107,115 @@ function calcDurationMinutes(start: string, end: string): number {
   return diff;
 }
 
+const hasCloudId = (item: CloudMeta) =>
+  Boolean(item.cloudDocumentId || item.cloudId);
+
+const accountLabel = (user: StrapiAccountUser) =>
+  `${user.username || `ID ${user.id}`} · Облако`;
+
+function flattenPlans(plans: DayPlansMap): DayPlanSlot[] {
+  return WEEKDAY_ORDER_ALL.flatMap((key) => plans[key] || []);
+}
+
+function groupPlansByWeekday(slots: DayPlanSlot[]): DayPlansMap {
+  const grouped: DayPlansMap = {
+    mon: [],
+    tue: [],
+    wed: [],
+    thu: [],
+    fri: [],
+    sat: [],
+    sun: [],
+  };
+  for (const slot of slots) {
+    const weekday =
+      slot.weekday && grouped[slot.weekday] ? slot.weekday : "mon";
+    grouped[weekday].push({ ...slot, weekday });
+  }
+  return grouped;
+}
+
+function withPlanCloudMeta(
+  plans: DayPlansMap,
+  slotId: string,
+  meta: CloudMeta,
+): DayPlansMap {
+  const next: DayPlansMap = { ...plans };
+  for (const key of WEEKDAY_ORDER_ALL) {
+    next[key] = (plans[key] || []).map((slot) =>
+      slot.id === slotId
+        ? {
+            ...slot,
+            cloudId: meta.cloudId,
+            cloudDocumentId: meta.cloudDocumentId,
+          }
+        : slot,
+    );
+  }
+  return next;
+}
+
+/**
+ * Облако — главный источник данных, но записи, которые ещё не дошли до
+ * сервера (у них нет cloudId), выбрасывать нельзя: раньше они пропадали
+ * при первой же перезагрузке страницы.
+ */
+function mergeWithCloud<T extends CloudMeta & { id: string }>(
+  local: T[],
+  remote: T[],
+  inFlight: Set<string>,
+): { merged: T[]; unsynced: T[] } {
+  const remoteIds = new Set(remote.map((item) => item.id));
+  const kept = local.filter(
+    (item) => !hasCloudId(item) && !remoteIds.has(item.id),
+  );
+  return {
+    merged: [...remote, ...kept],
+    unsynced: kept.filter((item) => !inFlight.has(item.id)),
+  };
+}
+
+async function pushRecord<T extends CloudMeta & { id: string }>(
+  scope: string,
+  ownerId: string,
+  item: T,
+  inFlight: Set<string>,
+): Promise<CloudMeta | null> {
+  inFlight.add(item.id);
+  try {
+    return await upsertAccountRecord(scope, ownerId, item, {
+      cloudId: item.cloudId,
+      cloudDocumentId: item.cloudDocumentId,
+    });
+  } finally {
+    inFlight.delete(item.id);
+  }
+}
+
 function GrowthPage() {
   const todayIso = useMemo(() => getTodayIso(), []);
   const [prefs] = useState<HubPreferences>(() => loadHubPreferences());
   const [nowClock, setNowClock] = useState<Date>(() => new Date());
-  const [account, setAccount] = useState<StrapiAccountUser | null>(null);
-  const [syncLabel, setSyncLabel] = useState<string>("Облако Strapi");
+
+  // Аккаунт берём из кэша профиля сразу, не дожидаясь сети: бэкенд на Render
+  // может просыпаться до минуты, и всё, что успели добавить за это время,
+  // раньше оставалось только в браузере, а потом затиралось ответом сервера.
+  const cachedUser = useMemo(() => getCachedStrapiAccount(), []);
+  const [account, setAccount] = useState<StrapiAccountUser | null>(cachedUser);
+  const [syncLabel, setSyncLabel] = useState<string>(
+    cachedUser ? accountLabel(cachedUser) : "Облако Strapi",
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const [dayPlans, setDayPlans] = useState<DayPlansMap>(() =>
-    readScopedLocal<DayPlansMap>("growth_plans", undefined, EMPTY_PLANS),
+    readScopedLocal<DayPlansMap>("growth_plans", cachedUser?.id, EMPTY_PLANS),
   );
   const [isPlanEditorOpen, setIsPlanEditorOpen] = useState(true);
-  const [editDayKey, setEditDayKey] = useState<WeekdayKey>("mon");
+  // Новый план по умолчанию попадает в день, который сейчас открыт на экране
+  // (раньше всегда был «Пн», и план «пропадал» в другом дне)
+  const [editDayKey, setEditDayKey] = useState<WeekdayKey>(
+    () => getAutoDayForPrefs(new Date(), prefs).dayKey,
+  );
   const [newPlanTitle, setNewPlanTitle] = useState("");
   const [newPlanStart, setNewPlanStart] = useState("17:20");
   const [newPlanEnd, setNewPlanEnd] = useState("19:00");
@@ -127,8 +233,20 @@ function GrowthPage() {
   const currentDayPlans = dayPlans[activeDayKey] || [];
 
   const [sessions, setSessions] = useState<GrowthSessionItem[]>(() =>
-    readScopedLocal<GrowthSessionItem[]>("growth_sessions", undefined, []),
+    readScopedLocal<GrowthSessionItem[]>(
+      "growth_sessions",
+      cachedUser?.id,
+      [],
+    ),
   );
+
+  // Свежие копии состояния для асинхронной синхронизации
+  const dayPlansRef = useRef(dayPlans);
+  dayPlansRef.current = dayPlans;
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  // id записей, которые прямо сейчас уходят на сервер, — чтобы не отправить дважды
+  const pushingIdsRef = useRef<Set<string>>(new Set());
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const [planTitle, setPlanTitle] = useState("");
@@ -160,77 +278,122 @@ function GrowthPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    const loadCloudState = async () => {
-      if (!isUserAuthenticated()) return;
-      const user = await getActiveStrapiAccount(true);
-      if (!alive || !user) return;
-
-      setAccount(user);
-      const cachedPlans = readScopedLocal<DayPlansMap>(
-        "growth_plans",
-        user.id,
-        EMPTY_PLANS,
-      );
-      const cachedSessions = readScopedLocal<GrowthSessionItem[]>(
-        "growth_sessions",
-        user.id,
-        [],
-      );
-      setDayPlans(cachedPlans);
-      setSessions(cachedSessions);
-
-      const [remotePlanRows, remoteSessionRows] = await Promise.all([
-        pullAccountRecords<DayPlanSlot>("growth_plans", user.id),
-        pullAccountRecords<GrowthSessionItem>("growth_sessions", user.id),
-      ]);
-      if (!alive) return;
-
-      if (remotePlanRows) {
-        const grouped: DayPlansMap = {
-          mon: [],
-          tue: [],
-          wed: [],
-          thu: [],
-          fri: [],
-          sat: [],
-          sun: [],
-        };
-        for (const row of remotePlanRows) {
-          const wd = row.data.weekday || "mon";
-          if (grouped[wd]) {
-            grouped[wd].push({
-              ...row.data,
-              id: row.id,
-              cloudId: row.cloudId,
-              cloudDocumentId: row.cloudDocumentId,
-            });
-          }
-        }
-        setDayPlans(grouped);
-        writeScopedLocal("growth_plans", user.id, grouped);
-      }
-
-      if (remoteSessionRows) {
-        const list = remoteSessionRows.map((r) => ({
-          ...r.data,
-          id: r.id,
-          cloudId: r.cloudId,
-          cloudDocumentId: r.cloudDocumentId,
-        }));
-        setSessions(list);
-        writeScopedLocal("growth_sessions", user.id, list);
-      }
-
-      setSyncLabel(`${user.username || `ID ${user.id}`} · Облако`);
-    };
-
-    loadCloudState();
-    return () => {
-      alive = false;
-    };
+  const reportSyncOk = useCallback((user: StrapiAccountUser) => {
+    setSyncError(null);
+    setSyncLabel(accountLabel(user));
   }, []);
+
+  const reportSyncFailure = useCallback(() => {
+    setSyncError(getLastSyncError() ?? "нет связи с сервером");
+    setSyncLabel("Облако: ошибка");
+  }, []);
+
+  // Подтягиваем облако и догоняем то, что не успело уйти на сервер
+  const syncWithCloud = useCallback(async () => {
+    if (!isUserAuthenticated()) return;
+    setSyncLabel("Синхронизация…");
+
+    const user = await getActiveStrapiAccount(true);
+    if (!user) {
+      reportSyncFailure();
+      return;
+    }
+    setAccount((prev) => (prev?.id === user.id ? prev : user));
+
+    const [remotePlanRows, remoteSessionRows] = await Promise.all([
+      pullAccountRecords<DayPlanSlot>("growth_plans", user.id),
+      pullAccountRecords<GrowthSessionItem>("growth_sessions", user.id),
+    ]);
+
+    let failed = !remotePlanRows || !remoteSessionRows;
+
+    if (remotePlanRows) {
+      const remotePlans: DayPlanSlot[] = remotePlanRows.map((row) => ({
+        ...row.data,
+        id: row.id,
+        cloudId: row.cloudId,
+        cloudDocumentId: row.cloudDocumentId,
+      }));
+      const { merged, unsynced } = mergeWithCloud(
+        flattenPlans(dayPlansRef.current),
+        remotePlans,
+        pushingIdsRef.current,
+      );
+      const grouped = groupPlansByWeekday(merged);
+      setDayPlans(grouped);
+      writeScopedLocal("growth_plans", user.id, grouped);
+
+      for (const slot of unsynced) {
+        const meta = await pushRecord(
+          "growth_plans",
+          user.id,
+          slot,
+          pushingIdsRef.current,
+        );
+        if (meta) {
+          setDayPlans((prev) => withPlanCloudMeta(prev, slot.id, meta));
+        } else {
+          failed = true;
+        }
+      }
+    }
+
+    if (remoteSessionRows) {
+      const remoteSessions: GrowthSessionItem[] = remoteSessionRows.map(
+        (row) => ({
+          ...row.data,
+          id: row.id,
+          cloudId: row.cloudId,
+          cloudDocumentId: row.cloudDocumentId,
+        }),
+      );
+      const { merged, unsynced } = mergeWithCloud(
+        sessionsRef.current,
+        remoteSessions,
+        pushingIdsRef.current,
+      );
+      setSessions(merged);
+      writeScopedLocal("growth_sessions", user.id, merged);
+
+      for (const item of unsynced) {
+        const meta = await pushRecord(
+          "growth_sessions",
+          user.id,
+          item,
+          pushingIdsRef.current,
+        );
+        if (meta) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === item.id
+                ? {
+                    ...s,
+                    cloudId: meta.cloudId,
+                    cloudDocumentId: meta.cloudDocumentId,
+                  }
+                : s,
+            ),
+          );
+        } else {
+          failed = true;
+        }
+      }
+    }
+
+    if (failed) {
+      reportSyncFailure();
+    } else {
+      reportSyncOk(user);
+    }
+  }, [reportSyncFailure, reportSyncOk]);
+
+  useEffect(() => {
+    void syncWithCloud();
+    // Вернулась сеть — догоняем несохранённое
+    const onOnline = () => void syncWithCloud();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [syncWithCloud]);
 
   useEffect(() => {
     if (currentDayPlans.length > 0) {
@@ -243,6 +406,66 @@ function GrowthPage() {
       setSelectedPlanId("__custom__");
     }
   }, [activeDayKey]);
+
+  const syncPlan = async (slot: DayPlanSlot) => {
+    pushingIdsRef.current.add(slot.id);
+    try {
+      const owner = account ?? (await getActiveStrapiAccount());
+      if (!owner) {
+        reportSyncFailure();
+        return;
+      }
+      const meta = await pushRecord(
+        "growth_plans",
+        owner.id,
+        slot,
+        pushingIdsRef.current,
+      );
+      if (!meta) {
+        reportSyncFailure();
+        return;
+      }
+      setDayPlans((prev) => withPlanCloudMeta(prev, slot.id, meta));
+      reportSyncOk(owner);
+    } finally {
+      pushingIdsRef.current.delete(slot.id);
+    }
+  };
+
+  const syncSession = async (item: GrowthSessionItem) => {
+    pushingIdsRef.current.add(item.id);
+    try {
+      const owner = account ?? (await getActiveStrapiAccount());
+      if (!owner) {
+        reportSyncFailure();
+        return;
+      }
+      const meta = await pushRecord(
+        "growth_sessions",
+        owner.id,
+        item,
+        pushingIdsRef.current,
+      );
+      if (!meta) {
+        reportSyncFailure();
+        return;
+      }
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === item.id
+            ? {
+                ...s,
+                cloudId: meta.cloudId,
+                cloudDocumentId: meta.cloudDocumentId,
+              }
+            : s,
+        ),
+      );
+      reportSyncOk(owner);
+    } finally {
+      pushingIdsRef.current.delete(item.id);
+    }
+  };
 
   const handleAddDayPlan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -267,27 +490,13 @@ function GrowthPage() {
       setPlanTitle(slot.title);
       setStartTime(slot.startTime);
       setEndTime(slot.endTime);
+    } else {
+      // План ушёл в другой день — открываем его, иначе он выглядит «пропавшим»
+      setSelectedDayKey(editDayKey);
     }
 
     setNewPlanTitle("");
-
-    if (account?.id) {
-      const cloudMeta = await upsertAccountRecord("growth_plans", account.id, slot);
-      if (cloudMeta) {
-        setDayPlans((prev) => ({
-          ...prev,
-          [editDayKey]: (prev[editDayKey] || []).map((item) =>
-            item.id === slot.id
-              ? {
-                  ...item,
-                  cloudId: cloudMeta.cloudId,
-                  cloudDocumentId: cloudMeta.cloudDocumentId,
-                }
-              : item,
-          ),
-        }));
-      }
-    }
+    await syncPlan(slot);
   };
 
   const handleDeleteDayPlan = async (dayKey: WeekdayKey, slotId: string) => {
@@ -300,10 +509,11 @@ function GrowthPage() {
       setSelectedPlanId("__custom__");
     }
     if (target) {
-      await removeAccountRecord({
+      const removed = await removeAccountRecord({
         cloudId: target.cloudId,
         cloudDocumentId: target.cloudDocumentId,
       });
+      if (!removed) reportSyncFailure();
     }
   };
 
@@ -402,26 +612,7 @@ function GrowthPage() {
     setFeelingAfter("");
     setComment("");
 
-    if (account?.id) {
-      const cloudMeta = await upsertAccountRecord(
-        "growth_sessions",
-        account.id,
-        newItem,
-      );
-      if (cloudMeta) {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === newItem.id
-              ? {
-                  ...s,
-                  cloudId: cloudMeta.cloudId,
-                  cloudDocumentId: cloudMeta.cloudDocumentId,
-                }
-              : s,
-          ),
-        );
-      }
-    }
+    await syncSession(newItem);
   };
 
   const handleToggleSession = async (item: GrowthSessionItem) => {
@@ -431,21 +622,17 @@ function GrowthPage() {
       prev.map((s) => (s.id === item.id ? updatedItem : s)),
     );
     await toggleCalendarEventCompleted(item.calendarId, nextCompleted);
-    if (account?.id) {
-      await upsertAccountRecord("growth_sessions", account.id, updatedItem, {
-        cloudId: item.cloudId,
-        cloudDocumentId: item.cloudDocumentId,
-      });
-    }
+    await syncSession(updatedItem);
   };
 
   const handleDeleteSession = async (item: GrowthSessionItem) => {
     setSessions((prev) => prev.filter((s) => s.id !== item.id));
     await deleteCalendarEventById(item.calendarId);
-    await removeAccountRecord({
+    const removed = await removeAccountRecord({
       cloudId: item.cloudId,
       cloudDocumentId: item.cloudDocumentId,
     });
+    if (!removed) reportSyncFailure();
   };
 
   return (
@@ -459,7 +646,18 @@ function GrowthPage() {
               <Dumbbell className="w-3 h-3 shrink-0" />
               <span>Раздел Спорт</span>
               <span className="text-zinc-700">/</span>
-              <span className="text-zinc-500 truncate">{syncLabel}</span>
+              <button
+                type="button"
+                onClick={() => void syncWithCloud()}
+                title={syncError ?? "Синхронизировать с облаком"}
+                className={`truncate ${
+                  syncError
+                    ? "text-red-400"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {syncLabel}
+              </button>
             </div>
             <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white mt-0.5 truncate">
               План и журнал тренировок
@@ -480,6 +678,22 @@ function GrowthPage() {
             </button>
           </div>
         </header>
+
+        {syncError && (
+          <div className="rounded-xl border border-red-500/30 bg-red-950/40 px-3 py-2 text-[11px] text-red-300 flex items-start justify-between gap-2">
+            <span className="min-w-0 break-words">
+              Не удалось синхронизировать с облаком: {syncError}. Изменения
+              пока сохранены только на этом устройстве.
+            </span>
+            <button
+              type="button"
+              onClick={() => void syncWithCloud()}
+              className="shrink-0 font-semibold text-red-200 underline underline-offset-2"
+            >
+              Повторить
+            </button>
+          </div>
+        )}
 
         {/* План дня */}
         <section className="surface-card rounded-2xl p-3.5 sm:p-5 space-y-3">
@@ -503,7 +717,10 @@ function GrowthPage() {
           <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
             <button
               type="button"
-              onClick={() => setSelectedDayKey("auto")}
+              onClick={() => {
+                setSelectedDayKey("auto");
+                setEditDayKey(autoInfo.dayKey);
+              }}
               className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition shrink-0 ${
                 selectedDayKey === "auto"
                   ? "bg-gradient-to-r from-red-600 to-rose-600 text-white"
